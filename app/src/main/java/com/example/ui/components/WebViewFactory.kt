@@ -67,14 +67,19 @@ fun extractFacebookCookies(): Pair<String, String?> {
 private class RchubWebBridge(
     private val webView: WebView,
     private val tabId: Int,
+    private val isIdentifyStage: () -> Boolean,
     private val onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
     private val onAccountFailed: (tabId: Int, reason: String) -> Unit,
     private val onInvalidNumber: (tabId: Int, reason: String) -> Unit,
-    private val onStepStatus: (tabId: Int, status: String) -> Unit
+    private val onStepStatus: (tabId: Int, status: String) -> Unit,
+    private val onIdentifySearchSubmitted: (tabId: Int) -> Unit,
+    private val onIdentifyFreshNumber: (tabId: Int) -> Unit,
+    private val onIdentifyAccountFound: (tabId: Int) -> Unit
 ) {
     @JavascriptInterface
     fun checkCookies() {
         webView.post {
+            if (isIdentifyStage()) return@post
             CookieManager.getInstance().flush()
             val (fullCookie, cUser) = extractFacebookCookies()
             if (!cUser.isNullOrBlank()) {
@@ -88,7 +93,7 @@ private class RchubWebBridge(
         webView.post {
             CookieManager.getInstance().flush()
             val (fullCookie, cUser) = extractFacebookCookies()
-            if (!cUser.isNullOrBlank()) {
+            if (!isIdentifyStage() && !cUser.isNullOrBlank()) {
                 onAccountCreated(tabId, cUser, fullCookie)
             } else {
                 onAccountFailed(tabId, reason)
@@ -101,7 +106,7 @@ private class RchubWebBridge(
         webView.post {
             CookieManager.getInstance().flush()
             val (fullCookie, cUser) = extractFacebookCookies()
-            if (!cUser.isNullOrBlank()) {
+            if (!isIdentifyStage() && !cUser.isNullOrBlank()) {
                 onAccountCreated(tabId, cUser, fullCookie)
             } else {
                 onInvalidNumber(tabId, reason)
@@ -115,6 +120,33 @@ private class RchubWebBridge(
             onStepStatus(tabId, status)
         }
     }
+
+    @JavascriptInterface
+    fun onIdentifySearchSubmitted() {
+        webView.post {
+            if (isIdentifyStage()) {
+                onIdentifySearchSubmitted(tabId)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun onIdentifyFreshNumber() {
+        webView.post {
+            if (isIdentifyStage()) {
+                onIdentifyFreshNumber(tabId)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun onIdentifyAccountFound() {
+        webView.post {
+            if (isIdentifyStage()) {
+                onIdentifyAccountFound(tabId)
+            }
+        }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -124,10 +156,15 @@ fun createConfiguredWebView(
     initialUrl: String,
     getAllocatedPhone: () -> String? = { null },
     getPassword: () -> String? = { null },
+    isIdentifyStage: () -> Boolean = { false },
+    isIdentifySearchSubmitted: () -> Boolean = { false },
     onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit = { _, _, _ -> },
     onAccountFailed: (tabId: Int, reason: String) -> Unit = { _, _ -> },
     onInvalidNumber: (tabId: Int, reason: String) -> Unit = { _, _ -> },
     onStepStatus: (tabId: Int, status: String) -> Unit = { _, _ -> },
+    onIdentifySearchSubmitted: (tabId: Int) -> Unit = {},
+    onIdentifyFreshNumber: (tabId: Int) -> Unit = {},
+    onIdentifyAccountFound: (tabId: Int) -> Unit = {},
     onUpdateState: (
         tabId: Int,
         url: String?,
@@ -170,15 +207,28 @@ fun createConfiguredWebView(
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         addJavascriptInterface(
-            RchubWebBridge(this, tabId, onAccountCreated, onAccountFailed, onInvalidNumber, onStepStatus),
+            RchubWebBridge(
+                webView = this,
+                tabId = tabId,
+                isIdentifyStage = isIdentifyStage,
+                onAccountCreated = onAccountCreated,
+                onAccountFailed = onAccountFailed,
+                onInvalidNumber = onInvalidNumber,
+                onStepStatus = onStepStatus,
+                onIdentifySearchSubmitted = onIdentifySearchSubmitted,
+                onIdentifyFreshNumber = onIdentifyFreshNumber,
+                onIdentifyAccountFound = onIdentifyAccountFound
+            ),
             "RchubBridge"
         )
 
         webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                val (fullCookie, cUser) = extractFacebookCookies()
-                if (!cUser.isNullOrBlank()) {
-                    onAccountCreated(tabId, cUser, fullCookie)
+                if (!isIdentifyStage()) {
+                    val (fullCookie, cUser) = extractFacebookCookies()
+                    if (!cUser.isNullOrBlank()) {
+                        onAccountCreated(tabId, cUser, fullCookie)
+                    }
                 }
                 onUpdateState(
                     tabId,
@@ -203,9 +253,11 @@ fun createConfiguredWebView(
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                val (fullCookie, cUser) = extractFacebookCookies()
-                if (!cUser.isNullOrBlank()) {
-                    onAccountCreated(tabId, cUser, fullCookie)
+                if (!isIdentifyStage()) {
+                    val (fullCookie, cUser) = extractFacebookCookies()
+                    if (!cUser.isNullOrBlank()) {
+                        onAccountCreated(tabId, cUser, fullCookie)
+                    }
                 }
                 onUpdateState(tabId, url, view?.title, 10, true, view?.canGoBack(), view?.canGoForward())
             }
@@ -217,7 +269,7 @@ fun createConfiguredWebView(
             ) {
                 if (request?.isForMainFrame == true) {
                     val (_, cUser) = extractFacebookCookies()
-                    if (cUser.isNullOrBlank()) {
+                    if (isIdentifyStage() || cUser.isNullOrBlank()) {
                         val desc = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: "Page load error"
                         onAccountFailed(tabId, desc)
                     }
@@ -231,7 +283,7 @@ fun createConfiguredWebView(
             ) {
                 if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
                     val (_, cUser) = extractFacebookCookies()
-                    if (cUser.isNullOrBlank()) {
+                    if (isIdentifyStage() || cUser.isNullOrBlank()) {
                         onAccountFailed(tabId, "HTTP ${errorResponse?.statusCode}")
                     }
                 }
@@ -239,15 +291,17 @@ fun createConfiguredWebView(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
-                val (fullCookie, cUser) = extractFacebookCookies()
-                if (!cUser.isNullOrBlank()) {
-                    onAccountCreated(tabId, cUser, fullCookie)
-                } else if (url != null && (url.contains("account_disabled", ignoreCase = true) || url.contains("/checkpoint/disabled", ignoreCase = true))) {
-                    onAccountFailed(tabId, "Account disabled")
+                if (!isIdentifyStage()) {
+                    val (fullCookie, cUser) = extractFacebookCookies()
+                    if (!cUser.isNullOrBlank()) {
+                        onAccountCreated(tabId, cUser, fullCookie)
+                    } else if (url != null && (url.contains("account_disabled", ignoreCase = true) || url.contains("/checkpoint/disabled", ignoreCase = true))) {
+                        onAccountFailed(tabId, "Account disabled")
+                    }
                 }
                 onUpdateState(tabId, url, view?.title, 100, false, view?.canGoBack(), view?.canGoForward())
 
-                // Continuous multi-step auto-fill and auto-click runner for SPA registration wizard
+                // Continuous multi-step auto-fill and auto-click runner for Identify + Registration wizard
                 if (url != null && (url.contains("facebook.com") || url.contains("reg"))) {
                     val fName = randomFirstNames.random(Random(System.currentTimeMillis() + tabId))
                     val lName = randomLastNames.random(Random(System.currentTimeMillis() + tabId * 3))
@@ -261,6 +315,8 @@ fun createConfiguredWebView(
 
                     val currentPhone = getAllocatedPhone()
                     val currentPass = getPassword()
+                    val isIdentifyFlag = isIdentifyStage()
+                    val isIdentifySubmittedFlag = isIdentifySearchSubmitted()
                     val escapedPhone = if (!currentPhone.isNullOrBlank()) JSONObject.quote(currentPhone) else "null"
                     val escapedPass = if (!currentPass.isNullOrBlank()) JSONObject.quote(currentPass) else "null"
 
@@ -268,8 +324,12 @@ fun createConfiguredWebView(
                         (function() {
                             var passedPhone = $escapedPhone;
                             var passedPass = $escapedPass;
+                            var isIdentifyMode = $isIdentifyFlag;
+                            var isIdentifySubmitted = $isIdentifySubmittedFlag;
                             if (passedPhone) window._rchubAllocatedPhone = passedPhone;
                             if (passedPass) window._rchubPassword = passedPass;
+                            window._rchubIsIdentifyMode = isIdentifyMode;
+                            window._rchubIdentifySearchSubmitted = window._rchubIdentifySearchSubmitted || isIdentifySubmitted;
 
                             if (window._rchubAutoRunning) return;
                             window._rchubAutoRunning = true;
@@ -425,9 +485,71 @@ fun createConfiguredWebView(
                                 return matched;
                             }
 
+                            function findIdentifySearchButton() {
+                                var direct = document.querySelectorAll('button[name="did_submit"], button[id="did_submit"], input[name="did_submit"], button[type="submit"], input[type="submit"]');
+                                for (var d = 0; d < direct.length; d++) {
+                                    if (!isVisible(direct[d])) continue;
+                                    var dt = (direct[d].innerText || direct[d].textContent || direct[d].value || '').trim().toLowerCase();
+                                    if (dt.indexOf('cancel') !== -1 || dt.indexOf('বাতিল') !== -1) continue;
+                                    return direct[d];
+                                }
+                                var candidates = document.querySelectorAll('button, div[role="button"], a[role="button"], input[type="button"], span');
+                                for (var i = 0; i < candidates.length; i++) {
+                                    var el = candidates[i];
+                                    if (!isVisible(el)) continue;
+                                    var txt = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').trim().toLowerCase();
+                                    if (!txt) continue;
+                                    if (
+                                        txt.indexOf('cancel') !== -1 || txt.indexOf('বাতিল') !== -1 ||
+                                        txt.indexOf('not you') !== -1 || txt.indexOf('create') !== -1
+                                    ) continue;
+                                    if (
+                                        txt === 'search' || txt === 'খুঁজুন' || txt === 'অনুসন্ধান' || txt === 'সার্চ' ||
+                                        txt === 'continue' || txt === 'চালিয়ে যান' || txt.indexOf('search') === 0
+                                    ) {
+                                        return el.closest('button, [role="button"], a, input') || el;
+                                    }
+                                }
+                                return null;
+                            }
+
                             function runAutoSteps() {
                                 var now = Date.now();
                                 if (now - lastActionTime < 750) return;
+
+                                var curUrl = (window.location && window.location.href ? window.location.href : '').toLowerCase();
+                                var inIdentifyStage = !!(window._rchubIsIdentifyMode || curUrl.indexOf('/login/identify') !== -1 || curUrl.indexOf('/recover') !== -1);
+                                if (inIdentifyStage) {
+                                    if (window._rchubAllocatedPhone && !window._rchubWaitingNewNumber) {
+                                        var idInput = findVisibleInput('input[name="email"], input[id="identify_email"], input[type="tel"], input[type="text"], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[placeholder*="email" i], input[placeholder*="নম্বর" i], input[aria-label*="mobile" i], input[aria-label*="phone" i], input[aria-label*="নম্বর" i]');
+                                        if (idInput) {
+                                            var idTargetDigits = digitsOnly(window._rchubAllocatedPhone);
+                                            var idCurDigits = digitsOnly(idInput.value);
+                                            if (idTargetDigits ? (idCurDigits !== idTargetDigits) : (idInput.value !== window._rchubAllocatedPhone)) {
+                                                setInputVal(idInput, window._rchubAllocatedPhone);
+                                            }
+                                            var idFilledDigits = digitsOnly(idInput.value);
+                                            var idIsFilled = idTargetDigits ? (idFilledDigits === idTargetDigits) : (idInput.value === window._rchubAllocatedPhone);
+                                            if (idIsFilled && window._rchubIdentifySubmittedFor !== window._rchubAllocatedPhone && !window._rchubIdentifySearchSubmitted) {
+                                                var searchBtn = findIdentifySearchButton();
+                                                if (searchBtn) {
+                                                    var blankTxt = ((document.body && document.body.innerText) ? document.body.innerText : '').replace(/\s+/g, ' ').toLowerCase();
+                                                    window._rchubBlankCreateCount = (blankTxt.match(/create\s+(?:a\s+|new\s+)?account|অ্যাকাউন্ট\s*তৈরি|নতুন\s*অ্যাকাউন্ট/g) || []).length;
+                                                    window._rchubHadCreateOnBlank = window._rchubBlankCreateCount > 0;
+                                                    window._rchubIdentifySubmittedFor = window._rchubAllocatedPhone;
+                                                    window._rchubIdentifySearchSubmitted = true;
+                                                    window._rchubPauseErrorUntil = Date.now() + 1400;
+                                                    lastActionTime = now;
+                                                    if (window.RchubBridge) {
+                                                        window.RchubBridge.onIdentifySearchSubmitted();
+                                                    }
+                                                    setTimeout(function() { triggerClick(searchBtn); }, 250);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    return;
+                                }
 
                                 // Registration page auto-fill (/reg/)
                                 var hasPhoneOnScreen = false;
@@ -889,17 +1011,101 @@ fun createConfiguredWebView(
                                 'ত্রুটি'
                             ];
 
-                            function notifyInvalidNumber(reason) {
-                                var currentPhone = window._rchubAllocatedPhone || '';
-                                if (window._rchubWaitingNewNumber || (currentPhone && window._rchubLastInvalidPhone === currentPhone)) {
-                                    return;
-                                }
-                                window._rchubLastInvalidPhone = currentPhone;
-                                window._rchubWaitingNewNumber = true;
-                                window._rchubPhoneSubmittedFor = null;
+                            function failNow(reason) {
+                                var cleanReason = (reason || 'Something went wrong').replace(/\s+/g, ' ').trim();
+                                if (!cleanReason) cleanReason = 'Something went wrong';
+                                window._rchubResultLocked = true;
+                                window._rchubWaitingNewNumber = false;
                                 if (window.RchubBridge) {
-                                    window.RchubBridge.onInvalidNumberDetected(reason);
+                                    window.RchubBridge.onFailureDetected(cleanReason.slice(0, 140));
                                 }
+                            }
+
+                            function notifyInvalidNumber(reason) {
+                                failNow(reason || 'Invalid phone number');
+                            }
+
+                            function isRedCssColor(cssVal) {
+                                if (!cssVal) return false;
+                                var m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)/i.exec(cssVal);
+                                if (!m) return false;
+                                var r = parseInt(m[1], 10);
+                                var g = parseInt(m[2], 10);
+                                var b = parseInt(m[3], 10);
+                                var a = m[4] !== undefined ? parseFloat(m[4]) : 1.0;
+                                if (isNaN(a) || a < 0.25) return false;
+                                return r >= 165 && g <= 95 && b <= 95 && (r - Math.max(g, b)) >= 65;
+                            }
+
+                            function extractContainerMessage(el) {
+                                var cur = el;
+                                for (var step = 0; step < 4 && cur; step++) {
+                                    var t = (cur.innerText || cur.textContent || '').replace(/\s+/g, ' ').trim();
+                                    if (t.length >= 4 && t.length <= 180) {
+                                        return t;
+                                    }
+                                    cur = cur.parentElement;
+                                }
+                                var aria = (el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt'))) || '';
+                                if (aria && aria.trim().length >= 3) {
+                                    return aria.trim();
+                                }
+                                return '';
+                            }
+
+                            function findRedErrorIndicatorReason() {
+                                try {
+                                    // 1) Inputs explicitly marked invalid
+                                    var invalidEls = document.querySelectorAll('[aria-invalid="true"]');
+                                    for (var iv = 0; iv < invalidEls.length; iv++) {
+                                        var invEl = invalidEls[iv];
+                                        if (!isVisible(invEl)) continue;
+                                        var errId = invEl.getAttribute('aria-errormessage') || invEl.getAttribute('aria-describedby') || '';
+                                        if (errId) {
+                                            var ids = errId.split(/\s+/);
+                                            for (var k = 0; k < ids.length; k++) {
+                                                var targetErr = document.getElementById(ids[k]);
+                                                if (targetErr && isVisible(targetErr)) {
+                                                    var tTxt = (targetErr.innerText || targetErr.textContent || '').replace(/\s+/g, ' ').trim();
+                                                    if (tTxt.length >= 4 && tTxt.length <= 200) return tTxt;
+                                                }
+                                            }
+                                        }
+                                        var invParentMsg = extractContainerMessage(invEl.parentElement || invEl);
+                                        if (invParentMsg) return invParentMsg;
+                                        return 'Invalid input error';
+                                    }
+
+                                    // 2) Visible red text, red error banners, red borders, or red SVG/icon alerts
+                                    var candidates = document.querySelectorAll('[role="alert"], [data-sigil*="error"], #reg_error, #reg_error_inner, ._585n, .uiBoxRed, [class*="error" i], [aria-live="assertive"], svg, i, span, div, p, label, input');
+                                    for (var i = 0; i < candidates.length; i++) {
+                                        var el = candidates[i];
+                                        if (!isVisible(el)) continue;
+                                        var tag = (el.tagName || '').toUpperCase();
+                                        if (tag === 'BUTTON' || tag === 'A' || tag === 'SELECT') continue;
+                                        if (el.closest && el.closest('button, [role="button"], a[role="button"]')) continue;
+
+                                        var cs = window.getComputedStyle(el);
+                                        if (!cs) continue;
+                                        var hasRedColor = isRedCssColor(cs.color);
+                                        var hasRedBg = isRedCssColor(cs.backgroundColor);
+                                        var hasRedBorder = isRedCssColor(cs.borderTopColor) || isRedCssColor(cs.borderBottomColor) || isRedCssColor(cs.borderLeftColor) || isRedCssColor(cs.borderRightColor);
+                                        var hasRedSvg = (tag === 'SVG' || tag === 'PATH') && (isRedCssColor(cs.fill) || isRedCssColor(cs.stroke));
+
+                                        if (hasRedColor || hasRedBg || hasRedBorder || hasRedSvg) {
+                                            var directTxt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                                            if (tag !== 'INPUT' && directTxt.length >= 4 && directTxt.length <= 220) {
+                                                return directTxt;
+                                            }
+                                            var containerMsg = extractContainerMessage(el);
+                                            if (containerMsg && containerMsg.length >= 4) {
+                                                return containerMsg;
+                                            }
+                                            return 'Red error indicator detected';
+                                        }
+                                    }
+                                } catch (e) {}
+                                return null;
                             }
 
                             function extractMatchedLine(rawBody, pattern) {
@@ -908,7 +1114,7 @@ fun createConfiguredWebView(
                                     for (var i = 0; i < lines.length; i++) {
                                         var ln = lines[i].replace(/\s+/g, ' ').trim();
                                         if (ln.toLowerCase().indexOf(pattern) !== -1 && ln.length >= 4) {
-                                            return ln.slice(0, 120);
+                                            return ln.slice(0, 140);
                                         }
                                     }
                                 } catch (e) {}
@@ -917,6 +1123,15 @@ fun createConfiguredWebView(
 
                             function isBirthdayAlertBanner(lowerTxt, birthdayVisible) {
                                 if (!lowerTxt) return false;
+                                if (
+                                    lowerTxt.indexOf('try again') !== -1 ||
+                                    lowerTxt.indexOf('something went wrong') !== -1 ||
+                                    lowerTxt.indexOf('error') !== -1 ||
+                                    lowerTxt.indexOf('blocked') !== -1 ||
+                                    lowerTxt.indexOf('limit') !== -1
+                                ) {
+                                    return false;
+                                }
                                 var mentionsBirth = (
                                     lowerTxt.indexOf('birthday') !== -1 ||
                                     lowerTxt.indexOf('date of birth') !== -1 ||
@@ -934,7 +1149,6 @@ fun createConfiguredWebView(
                                     lowerTxt.indexOf('wrong info') !== -1 ||
                                     lowerTxt.indexOf('real info') !== -1 ||
                                     lowerTxt.indexOf('valid date') !== -1 ||
-                                    lowerTxt.indexOf('invalid') !== -1 ||
                                     lowerTxt.indexOf('সঠিক') !== -1 ||
                                     lowerTxt.indexOf('ভুল') !== -1
                                 );
@@ -984,10 +1198,7 @@ fun createConfiguredWebView(
                             function fixBirthdayAndRetryNext(reason) {
                                 window._rchubBirthdayRetries = (window._rchubBirthdayRetries || 0) + 1;
                                 if (window._rchubBirthdayRetries > 5) {
-                                    window._rchubResultLocked = true;
-                                    if (window.RchubBridge) {
-                                        window.RchubBridge.onFailureDetected(reason || 'Date of birth rejected');
-                                    }
+                                    failNow(reason || 'Date of birth rejected');
                                     return;
                                 }
                                 window._rchubPauseErrorUntil = Date.now() + 2600;
@@ -1006,28 +1217,212 @@ fun createConfiguredWebView(
                                 if (window._rchubResultLocked) return;
                                 tickCount++;
                                 try {
-                                    var ck = document.cookie || '';
-                                    if (/(?:^|;\s*)c_user=([1-9]\d*)/.test(ck)) {
-                                        window._rchubResultLocked = true;
-                                        if (window.RchubBridge) window.RchubBridge.checkCookies();
-                                        return;
-                                    }
-                                    if (tickCount % 2 === 0 && window.RchubBridge) {
-                                        window.RchubBridge.checkCookies();
+                                    var href = (window.location && window.location.href ? window.location.href : '').toLowerCase();
+                                    var inIdentifyStage = !!(window._rchubIsIdentifyMode || href.indexOf('/login/identify') !== -1 || href.indexOf('/recover') !== -1);
+
+                                    if (!inIdentifyStage) {
+                                        var ck = document.cookie || '';
+                                        if (/(?:^|;\s*)c_user=([1-9]\d*)/.test(ck)) {
+                                            window._rchubResultLocked = true;
+                                            if (window.RchubBridge) window.RchubBridge.checkCookies();
+                                            return;
+                                        }
+                                        if (tickCount % 2 === 0 && window.RchubBridge) {
+                                            window.RchubBridge.checkCookies();
+                                        }
                                     }
 
-                                    // Skip stale error text briefly while replacing invalid phone/birthday and clicking Next
+                                    // Skip stale error text briefly while replacing input and clicking Next
                                     if (window._rchubWaitingNewNumber || Date.now() < (window._rchubPauseErrorUntil || 0)) {
                                         return;
                                     }
 
-                                    var href = (window.location && window.location.href ? window.location.href : '').toLowerCase();
+                                    if (inIdentifyStage) {
+                                        var idRawBody = (document.body && document.body.innerText) ? document.body.innerText : '';
+                                        var idBody = idRawBody.replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, ' ').toLowerCase();
+
+                                        // Identify stage fatal blocks / limits
+                                        if (href.indexOf('/checkpoint/') !== -1 || href.indexOf('/disabled') !== -1 || href.indexOf('error_code=') !== -1) {
+                                            failNow('Account checkpoint / restricted');
+                                            return;
+                                        }
+                                        var idHardBlocks = [
+                                            'temporarily blocked',
+                                            'action blocked',
+                                            'too many requests',
+                                            "you've tried too many",
+                                            "you can't use this feature",
+                                            'rate limit',
+                                            'limit exceeded',
+                                            'সীমা অতিক্রম',
+                                            'সাময়িকভাবে ব্লক'
+                                        ];
+                                        for (var hb = 0; hb < idHardBlocks.length; hb++) {
+                                            if (idBody.indexOf(idHardBlocks[hb]) !== -1) {
+                                                failNow(extractMatchedLine(idRawBody, idHardBlocks[hb]));
+                                                return;
+                                            }
+                                        }
+
+                                        // If Search redirected directly to registration (/reg/ or /r.php) -> Fresh Number
+                                        if (window._rchubIdentifySearchSubmitted && (href.indexOf('/reg') !== -1 || href.indexOf('/r.php') !== -1)) {
+                                            window._rchubResultLocked = true;
+                                            if (window.RchubBridge) {
+                                                window.RchubBridge.onIdentifyFreshNumber();
+                                            }
+                                            return;
+                                        }
+
+                                        // Check No Search Results / Doesn't Match Any Account -> Fresh Number (unused on Facebook)
+                                        var freshPatterns = [
+                                            'no search results',
+                                            'did not return any results',
+                                            'search did not return',
+                                            "doesn't match an account",
+                                            'does not match an account',
+                                            "doesn't match any account",
+                                            'does not match any account',
+                                            'please try again or create an account',
+                                            'or create an account',
+                                            "couldn't find your account",
+                                            'could not find your account',
+                                            "couldn't find an account",
+                                            'could not find an account',
+                                            'no account found',
+                                            'account not found',
+                                            'no account matches',
+                                            'did not match any account',
+                                            'try again with other information',
+                                            'try again with another',
+                                            'কোনো অনুসন্ধান ফলাফল',
+                                            'অনুসন্ধান ফলাফল নেই',
+                                            'ফলাফল পাওয়া যায়নি',
+                                            'অ্যাকাউন্ট খুঁজে পাওয়া যায়নি',
+                                            'খুঁজে পাওয়া যায়নি',
+                                            'কোনো অ্যাকাউন্ট নেই',
+                                            'কোনো অ্যাকাউন্ট পাওয়া যায়নি',
+                                            'কোনো অ্যাকাউন্টের সাথে মেলেনি',
+                                            'ফলাফল নেই'
+                                        ];
+                                        for (var np = 0; np < freshPatterns.length; np++) {
+                                            if (idBody.indexOf(freshPatterns[np]) !== -1) {
+                                                window._rchubResultLocked = true;
+                                                if (window.RchubBridge) {
+                                                    window.RchubBridge.onIdentifyFreshNumber();
+                                                }
+                                                return;
+                                            }
+                                        }
+
+                                        // Check Account Found -> Clear web, reload identify, request new number
+                                        var hasRecoverDom = !!(
+                                            document.querySelector('input[name="recover_method"], button[name="reset_action"], input[name="reset_action"], a[href*="/recover/initiate"]')
+                                        );
+                                        var isRecoverUrl = (
+                                            href.indexOf('/recover') !== -1 ||
+                                            href.indexOf('/account_recovery') !== -1 ||
+                                            href.indexOf('ctx=recover') !== -1
+                                        );
+                                        var accountFoundPatterns = [
+                                            'reset your password',
+                                            'we found your account',
+                                            'found your account',
+                                            'send code via',
+                                            'try another way',
+                                            'this is my account',
+                                            'not you?',
+                                            'is this your account',
+                                            'choose your account',
+                                            'select your account',
+                                            'log in with password',
+                                            'enter your password to log in',
+                                            'get a code',
+                                            'choose a way to log in',
+                                            'আপনার পাসওয়ার্ড রিসেট',
+                                            'পাসওয়ার্ড রিসেট করুন',
+                                            'অ্যাকাউন্ট পাওয়া গেছে',
+                                            'পাওয়া গেছে',
+                                            'কোড পাঠান',
+                                            'এটি আমার অ্যাকাউন্ট',
+                                            'আপনি নন',
+                                            'অন্যভাবে চেষ্টা করুন'
+                                        ];
+                                        var foundByText = false;
+                                        for (var af = 0; af < accountFoundPatterns.length; af++) {
+                                            if (idBody.indexOf(accountFoundPatterns[af]) !== -1) {
+                                                foundByText = true;
+                                                break;
+                                            }
+                                        }
+                                        if (hasRecoverDom || isRecoverUrl || foundByText) {
+                                            window._rchubResultLocked = true;
+                                            window._rchubWaitingNewNumber = true;
+                                            if (window.RchubBridge) {
+                                                window.RchubBridge.onIdentifyAccountFound();
+                                            }
+                                            return;
+                                        }
+
+                                        // Check Create Account prompt/text after search submitted -> No account exists, stop checking & use number
+                                        if (window._rchubIdentifySearchSubmitted) {
+                                            var createAccountPatterns = [
+                                                'create account',
+                                                'create new account',
+                                                'create a new account',
+                                                'create an account',
+                                                'want to create an account',
+                                                'অ্যাকাউন্ট তৈরি',
+                                                'নতুন অ্যাকাউন্ট তৈরি',
+                                                'নতুন অ্যাকাউন্ট'
+                                            ];
+                                            var matchedCreateText = false;
+                                            for (var cp = 0; cp < createAccountPatterns.length; cp++) {
+                                                if (idBody.indexOf(createAccountPatterns[cp]) !== -1) {
+                                                    matchedCreateText = true;
+                                                    break;
+                                                }
+                                            }
+                                            if (matchedCreateText) {
+                                                var curCreateCount = (idBody.match(/create\s+(?:a\s+|new\s+)?account|অ্যাকাউন্ট\s*তৈরি|নতুন\s*অ্যাকাউন্ট/g) || []).length;
+                                                var hasSearchBtnNow = !!findIdentifySearchButton();
+                                                var noFindHeading = idBody.indexOf('find your account') === -1 && idBody.indexOf('অ্যাকাউন্ট খুঁজুন') === -1;
+                                                var increasedCreate = curCreateCount > (window._rchubBlankCreateCount || 0);
+                                                if (noFindHeading || !hasSearchBtnNow || increasedCreate || !window._rchubHadCreateOnBlank) {
+                                                    window._rchubResultLocked = true;
+                                                    if (window.RchubBridge) {
+                                                        window.RchubBridge.onIdentifyFreshNumber();
+                                                    }
+                                                    return;
+                                                }
+                                            }
+                                        }
+
+                                        // Invalid number on Identify -> fail immediately with reason
+                                        for (var ipId = 0; ipId < invalidNumberPatterns.length; ipId++) {
+                                            if (idBody.indexOf(invalidNumberPatterns[ipId]) !== -1) {
+                                                failNow(extractMatchedLine(idRawBody, invalidNumberPatterns[ipId]));
+                                                return;
+                                            }
+                                        }
+
+                                        // Red error / alert / Try Again / Error during Identify -> fail immediately with reason
+                                        var idRedErr = findRedErrorIndicatorReason();
+                                        if (idRedErr) {
+                                            failNow(idRedErr);
+                                            return;
+                                        }
+                                        for (var fpId = 0; fpId < failPatterns.length; fpId++) {
+                                            if (idBody.indexOf(failPatterns[fpId]) !== -1) {
+                                                failNow(extractMatchedLine(idRawBody, failPatterns[fpId]));
+                                                return;
+                                            }
+                                        }
+                                        return;
+                                    }
+
                                     var otpVisible = !!findVisibleInput('input[name="code"], input[name="n"], input[autocomplete="one-time-code"], input[name*="code" i], input[placeholder*="code" i], input[placeholder*="কোড"]');
                                     if (!otpVisible && (href.indexOf('/checkpoint/') !== -1 || href.indexOf('/disabled') !== -1 || href.indexOf('error_code=') !== -1)) {
-                                        window._rchubResultLocked = true;
-                                        if (window.RchubBridge) {
-                                            window.RchubBridge.onFailureDetected('Account checkpoint / restricted');
-                                        }
+                                        failNow('Account checkpoint / restricted');
                                         return;
                                     }
 
@@ -1040,115 +1435,79 @@ fun createConfiguredWebView(
                                         lowerTitle.indexOf('account disabled') !== -1 ||
                                         lowerTitle.indexOf('suspended') !== -1
                                     ) {
-                                        window._rchubResultLocked = true;
-                                        if (window.RchubBridge) {
-                                            window.RchubBridge.onFailureDetected(pageTitle.slice(0, 120));
-                                        }
+                                        failNow(pageTitle);
                                         return;
                                     }
 
-                                    var phoneStillVisible = !!findVisibleInput('input[type="tel"], input[name="reg_email__"], input[name="reg_email"], input[name*="contact"], input[name*="phone"], input[id="contact_point"], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[placeholder*="নম্বর" i]');
                                     var birthdayVisible = hasBirthdayControlsVisible();
 
                                     // Check alert/error banners first
-                                    var alerts = document.querySelectorAll('[role="alert"], [data-sigil*="error"], #reg_error, #reg_error_inner, ._585n, .uiBoxRed, [class*="error" i]');
+                                    var alerts = document.querySelectorAll('[role="alert"], [data-sigil*="error"], #reg_error, #reg_error_inner, ._585n, .uiBoxRed, [class*="error" i], [aria-live="assertive"]');
                                     for (var a = 0; a < alerts.length; a++) {
                                         if (!isVisible(alerts[a])) continue;
                                         var alertTxt = (alerts[a].innerText || alerts[a].textContent || '').replace(/\s+/g, ' ').trim();
                                         if (!alertTxt || alertTxt.length < 4 || alertTxt.length > 260) continue;
                                         var lowerAlert = alertTxt.toLowerCase();
 
-                                        // 0) Birthday / Date of Birth error -> fix DOB & auto-click Next
+                                        // Birthday / Date of Birth prompt -> fix DOB & auto-click Next (unless fatal error/try-again)
                                         if (isBirthdayAlertBanner(lowerAlert, birthdayVisible)) {
-                                            fixBirthdayAndRetryNext(alertTxt.slice(0, 120));
+                                            fixBirthdayAndRetryNext(alertTxt.slice(0, 140));
                                             return;
                                         }
 
-                                        // 1) Limit / Error / Try Again / Sorry / OTP or password failures -> mark Failed
-                                        if (
-                                            lowerAlert.indexOf('limit') !== -1 ||
-                                            lowerAlert.indexOf('error') !== -1 ||
-                                            lowerAlert.indexOf('try again') !== -1 ||
-                                            lowerAlert.indexOf('sorry') !== -1 ||
-                                            lowerAlert.indexOf('wrong') !== -1 ||
-                                            lowerAlert.indexOf('problem') !== -1 ||
-                                            lowerAlert.indexOf('unable') !== -1 ||
-                                            lowerAlert.indexOf('disabled') !== -1 ||
-                                            lowerAlert.indexOf('suspended') !== -1 ||
-                                            lowerAlert.indexOf('blocked') !== -1 ||
-                                            lowerAlert.indexOf('too many') !== -1 ||
-                                            lowerAlert.indexOf('code') !== -1 ||
-                                            lowerAlert.indexOf('otp') !== -1 ||
-                                            lowerAlert.indexOf('password') !== -1 ||
-                                            lowerAlert.indexOf('ভুল') !== -1 ||
-                                            lowerAlert.indexOf('সমস্যা') !== -1 ||
-                                            lowerAlert.indexOf('চেষ্টা') !== -1 ||
-                                            lowerAlert.indexOf('দুঃখিত') !== -1
-                                        ) {
-                                            window._rchubResultLocked = true;
-                                            if (window.RchubBridge) {
-                                                window.RchubBridge.onFailureDetected(alertTxt.slice(0, 120));
-                                            }
-                                            return;
-                                        }
-
-                                        // 2) Invalid / already-used phone -> auto-request another number
-                                        var mentionsPhone = (
-                                            lowerAlert.indexOf('phone') !== -1 ||
-                                            lowerAlert.indexOf('mobile') !== -1 ||
-                                            lowerAlert.indexOf('number') !== -1 ||
-                                            lowerAlert.indexOf('already') !== -1 ||
-                                            lowerAlert.indexOf('নম্বর') !== -1 ||
-                                            lowerAlert.indexOf('মোবাইল') !== -1 ||
-                                            phoneStillVisible
-                                        );
-                                        if (mentionsPhone && (
-                                            lowerAlert.indexOf('invalid') !== -1 ||
-                                            lowerAlert.indexOf('valid') !== -1 ||
-                                            lowerAlert.indexOf('already associated') !== -1 ||
-                                            lowerAlert.indexOf('already in use') !== -1 ||
-                                            lowerAlert.indexOf('another account') !== -1 ||
-                                            lowerAlert.indexOf('সঠিক') !== -1 ||
-                                            lowerAlert.indexOf('অবৈধ') !== -1 ||
-                                            lowerAlert.indexOf('বৈধ') !== -1
-                                        )) {
-                                            notifyInvalidNumber(alertTxt.slice(0, 120));
-                                            return;
-                                        }
+                                        // Any visible alert/error banner (invalid number, try again, limit, error, etc.) -> fail immediately with reason
+                                        failNow(alertTxt);
+                                        return;
                                     }
 
                                     var rawBody = (document.body && document.body.innerText) ? document.body.innerText : '';
-                                    var bodyText = rawBody.replace(/\s+/g, ' ').toLowerCase();
+                                    var bodyText = rawBody.replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, ' ').toLowerCase();
                                     if (bodyText) {
                                         var dobBodyPat = findBirthdayBodyErrorPattern(bodyText, birthdayVisible);
-                                        if (dobBodyPat) {
+                                        if (dobBodyPat && bodyText.indexOf('try again') === -1 && bodyText.indexOf('something went wrong') === -1) {
                                             fixBirthdayAndRetryNext(extractMatchedLine(rawBody, dobBodyPat));
                                             return;
                                         }
                                         for (var ip = 0; ip < invalidNumberPatterns.length; ip++) {
                                             if (bodyText.indexOf(invalidNumberPatterns[ip]) !== -1) {
-                                                notifyInvalidNumber(extractMatchedLine(rawBody, invalidNumberPatterns[ip]));
+                                                failNow(extractMatchedLine(rawBody, invalidNumberPatterns[ip]));
                                                 return;
                                             }
                                         }
+                                    }
+
+                                    // Check any red error text, red border, red SVG/icon, or aria-invalid element -> fail immediately
+                                    var redReason = findRedErrorIndicatorReason();
+                                    if (redReason) {
+                                        failNow(redReason);
+                                        return;
+                                    }
+
+                                    if (bodyText) {
                                         for (var fp = 0; fp < failPatterns.length; fp++) {
                                             if (bodyText.indexOf(failPatterns[fp]) !== -1) {
                                                 if (findBirthdayBodyErrorPattern(failPatterns[fp], birthdayVisible)) {
                                                     fixBirthdayAndRetryNext(extractMatchedLine(rawBody, failPatterns[fp]));
                                                     return;
                                                 }
-                                                window._rchubResultLocked = true;
-                                                if (window.RchubBridge) {
-                                                    window.RchubBridge.onFailureDetected(extractMatchedLine(rawBody, failPatterns[fp]));
-                                                }
+                                                failNow(extractMatchedLine(rawBody, failPatterns[fp]));
                                                 return;
                                             }
+                                        }
+                                        if (/\b(?:error|failed)\b/.test(bodyText)) {
+                                            var errWordMatch = /\b(?:error|failed)\b/.exec(bodyText);
+                                            failNow(extractMatchedLine(rawBody, errWordMatch ? errWordMatch[0] : 'error'));
+                                            return;
                                         }
                                     }
                                 } catch (e) {}
                             }
 
-                            // Run periodically to catch dynamic SPA step transitions, cookies, and errors
+                            // Run once immediately and then periodically to catch SPA transitions, cookies, and errors
+                            inspectOutcome();
+                            if (!window._rchubResultLocked) {
+                                runAutoSteps();
+                            }
                             setInterval(function() {
                                 inspectOutcome();
                                 if (!window._rchubResultLocked) {
@@ -1191,6 +1550,53 @@ fun handleWebViewCommand(
             webViewPool[cmd.tabId]?.apply {
                 clearCache(true)
                 clearHistory()
+                loadUrl(cmd.url)
+            }
+        }
+        is WebViewCommand.ClearTabAndLoadUrl -> {
+            if (cmd.clearGlobalCookies) {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+            }
+            webViewPool[cmd.tabId]?.apply {
+                stopLoading()
+                evaluateJavascript(
+                    """
+                    (function() {
+                        window._rchubResultLocked = true;
+                        window._rchubAutoRunning = false;
+                        window._rchubWaitingNewNumber = false;
+                        window._rchubAllocatedPhone = null;
+                        window._rchubPhoneSubmittedFor = null;
+                        window._rchubIdentifySubmittedFor = null;
+                        window._rchubIdentifySearchSubmitted = false;
+                        window._rchubHadCreateOnBlank = false;
+                        window._rchubBlankCreateCount = 0;
+                        window._rchubBirthdaySubmitted = false;
+                        window._rchubGenderSubmitted = false;
+                        window._rchubPassSubmittedFor = null;
+                        window._rchubSignUpClicked = false;
+                        window._rchubOtpSubmittedFor = null;
+                        window._rchubOtp = null;
+                        try { localStorage.clear(); } catch(e) {}
+                        try { sessionStorage.clear(); } catch(e) {}
+                        try {
+                            document.cookie.split(';').forEach(function(c) {
+                                var eq = c.indexOf('=');
+                                var name = (eq > -1 ? c.substr(0, eq) : c).trim();
+                                if (name && name !== 'c_user' && name !== 'xs') {
+                                    document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/;domain=.facebook.com';
+                                    document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
+                                }
+                            });
+                        } catch(e) {}
+                    })();
+                    """.trimIndent(),
+                    null
+                )
+                clearCache(true)
+                clearHistory()
+                clearFormData()
                 loadUrl(cmd.url)
             }
         }
@@ -1244,10 +1650,14 @@ fun handleWebViewCommand(
                     var val = $escaped;
                     window._rchubAllocatedPhone = val;
                     window._rchubPhoneSubmittedFor = null;
+                    window._rchubIdentifySubmittedFor = null;
+                    window._rchubIdentifySearchSubmitted = false;
+                    window._rchubHadCreateOnBlank = false;
+                    window._rchubBlankCreateCount = 0;
                     window._rchubWaitingNewNumber = false;
                     window._rchubResultLocked = false;
                     window._rchubPauseErrorUntil = Date.now() + 2600;
-                    var candidates = document.querySelectorAll('input[type="tel"], input[name="reg_email__"], input[name="reg_email"], input[name*="contact"], input[name*="phone"], input[id="contact_point"], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[placeholder*="নম্বর" i], input[aria-label*="mobile" i], input[aria-label*="phone" i], input[aria-label*="নম্বর" i]');
+                    var candidates = document.querySelectorAll('input[name="email"], input[id="identify_email"], input[type="tel"], input[name="reg_email__"], input[name="reg_email"], input[name*="contact"], input[name*="phone"], input[id="contact_point"], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[placeholder*="নম্বর" i], input[aria-label*="mobile" i], input[aria-label*="phone" i], input[aria-label*="নম্বর" i]');
                     var target = null;
                     for (var i = 0; i < candidates.length; i++) {
                         if (candidates[i].offsetParent !== null || candidates[i].getClientRects().length > 0) {
@@ -1301,7 +1711,8 @@ fun handleWebViewCommand(
 @Composable
 fun HiddenWebViewHost(
     webTabs: List<WebTabSession>,
-    password: String,
+    getLiveTabSession: (Int) -> WebTabSession?,
+    getLivePassword: () -> String,
     webViewPool: MutableMap<Int, WebView>,
     onUpdateTabWebState: (
         tabId: Int,
@@ -1315,17 +1726,16 @@ fun HiddenWebViewHost(
     onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
     onAccountFailed: (tabId: Int, reason: String) -> Unit,
     onInvalidNumber: (tabId: Int, reason: String) -> Unit,
-    onStepStatus: (tabId: Int, status: String) -> Unit
+    onStepStatus: (tabId: Int, status: String) -> Unit,
+    onIdentifySearchSubmitted: (tabId: Int) -> Unit,
+    onIdentifyFreshNumber: (tabId: Int) -> Unit,
+    onIdentifyAccountFound: (tabId: Int) -> Unit
 ) {
     val context = LocalContext.current
-    val latestPassword by rememberUpdatedState(password)
 
     Box(modifier = Modifier.fillMaxSize()) {
         webTabs.forEach { tab ->
             androidx.compose.runtime.key(tab.tabId) {
-                val latestPhone by rememberUpdatedState(
-                    tab.allocatedNumber?.let { it.fullNumber.ifBlank { "+${it.noPlusNumber}" } }
-                )
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -1342,12 +1752,21 @@ fun HiddenWebViewHost(
                                 context = context,
                                 tabId = tab.tabId,
                                 initialUrl = tab.url,
-                                getAllocatedPhone = { latestPhone },
-                                getPassword = { latestPassword },
+                                getAllocatedPhone = {
+                                    getLiveTabSession(tab.tabId)?.allocatedNumber?.let {
+                                        it.fullNumber.ifBlank { "+${it.noPlusNumber}" }
+                                    }
+                                },
+                                getPassword = getLivePassword,
+                                isIdentifyStage = { getLiveTabSession(tab.tabId)?.isIdentifyStage == true },
+                                isIdentifySearchSubmitted = { getLiveTabSession(tab.tabId)?.isIdentifySearchSubmitted == true },
                                 onAccountCreated = onAccountCreated,
                                 onAccountFailed = onAccountFailed,
                                 onInvalidNumber = onInvalidNumber,
                                 onStepStatus = onStepStatus,
+                                onIdentifySearchSubmitted = onIdentifySearchSubmitted,
+                                onIdentifyFreshNumber = onIdentifyFreshNumber,
+                                onIdentifyAccountFound = onIdentifyAccountFound,
                                 onUpdateState = onUpdateTabWebState
                             )
                         }

@@ -34,6 +34,7 @@ sealed class WebViewCommand {
     data class Reload(val tabId: Int) : WebViewCommand()
     data class LoadUrl(val tabId: Int, val url: String) : WebViewCommand()
     data class ClearCookiesAndReload(val tabId: Int, val url: String) : WebViewCommand()
+    data class ClearTabAndLoadUrl(val tabId: Int, val url: String, val clearGlobalCookies: Boolean) : WebViewCommand()
     data class DestroyTab(val tabId: Int) : WebViewCommand()
     data class FillPassword(val tabId: Int, val password: String, val copyToClipboard: Boolean = true) : WebViewCommand()
     data class FillPhone(val tabId: Int, val phone: String, val copyToClipboard: Boolean = true) : WebViewCommand()
@@ -246,8 +247,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             WebTabSession(
                 tabId = id,
                 label = "#$index",
-                url = UserPrefs.TARGET_FACEBOOK_URL,
-                pageTitle = "limited.facebook.com/reg/"
+                url = UserPrefs.TARGET_IDENTIFY_URL,
+                pageTitle = "limited.facebook.com/login/identify/",
+                isIdentifyStage = true
             )
         }
 
@@ -266,15 +268,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             prefsRepo.saveCreatedAccountsJson("")
         }
 
-        // Always auto-request number from Custom Range for each opened web tab
+        // Request an initial number for each tab to check via login/identify first
         if (_uiState.value.apiKey.isNotBlank() && _uiState.value.inputRange.trim().isNotBlank()) {
             newTabs.forEach { tab ->
                 requestNumberForTab(tab.tabId)
-            }
-        }
-        if (_uiState.value.inputPassword.isNotBlank()) {
-            newTabs.forEach { tab ->
-                _webCommands.tryEmit(WebViewCommand.FillPassword(tab.tabId, _uiState.value.inputPassword, copyToClipboard = false))
             }
         }
     }
@@ -289,8 +286,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val newTab = WebTabSession(
             tabId = id,
             label = "#${current.size + 1}",
-            url = UserPrefs.TARGET_FACEBOOK_URL,
-            pageTitle = "limited.facebook.com"
+            url = UserPrefs.TARGET_IDENTIFY_URL,
+            pageTitle = "limited.facebook.com/login/identify/",
+            isIdentifyStage = true
         )
         _uiState.update {
             it.copy(
@@ -359,17 +357,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendWebResetSession(tabId: Int) {
+        cancelPollingJobs(tabId)
         updateTab(tabId) {
             it.copy(
                 accountOutcome = WebAccountOutcome.IN_PROGRESS,
                 createdRecord = null,
                 failureReason = null,
                 errorMessage = null,
-                statusMessage = null
+                statusMessage = null,
+                isIdentifyStage = true,
+                isIdentifySearchSubmitted = false,
+                identifyRetries = 0,
+                url = UserPrefs.TARGET_IDENTIFY_URL,
+                pageTitle = "limited.facebook.com/login/identify/"
             )
         }
-        _webCommands.tryEmit(WebViewCommand.ClearCookiesAndReload(tabId, UserPrefs.TARGET_FACEBOOK_URL))
-        showSnackbar("Cleared cookies & reloaded limited.facebook.com")
+        _webCommands.tryEmit(
+            WebViewCommand.ClearTabAndLoadUrl(
+                tabId = tabId,
+                url = UserPrefs.TARGET_IDENTIFY_URL,
+                clearGlobalCookies = _uiState.value.webTabs.size <= 1
+            )
+        )
+        showSnackbar("Cleared tab & reloaded login/identify")
     }
 
     fun onWebAccountCreated(tabId: Int, cUser: String, fullCookie: String) {
@@ -445,29 +455,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onWebInvalidNumber(tabId: Int, reason: String) {
-        val currentState = _uiState.value
-        val tab = currentState.webTabs.firstOrNull { it.tabId == tabId } ?: return
-        if (tab.accountOutcome != WebAccountOutcome.IN_PROGRESS) return
-        if (tab.isRequestingNumber) return
-
-        if (tab.invalidNumberRetries >= 10) {
-            onWebAccountFailed(tabId, reason.ifBlank { "Invalid number retry limit reached" })
-            return
-        }
-
-        cancelPollingJobs(tabId)
-        updateTab(tabId) {
-            it.copy(
-                invalidNumberRetries = it.invalidNumberRetries + 1,
-                allocatedNumber = null,
-                isPollingOtp = false,
-                pollElapsedSeconds = 0,
-                receivedOtp = null,
-                errorMessage = null,
-                statusMessage = "Invalid number — getting new number..."
-            )
-        }
-        requestNumberForTab(tabId, isInvalidRetry = true)
+        val cleanReason = reason.trim().ifBlank { "Invalid phone number" }
+        onWebAccountFailed(tabId, cleanReason)
     }
 
     fun onWebStepStatus(tabId: Int, status: String) {
@@ -480,6 +469,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it
             }
         }
+    }
+
+    fun onWebIdentifySearchSubmitted(tabId: Int) {
+        updateTab(tabId) {
+            if (it.isIdentifyStage && it.accountOutcome == WebAccountOutcome.IN_PROGRESS) {
+                it.copy(isIdentifySearchSubmitted = true)
+            } else {
+                it
+            }
+        }
+    }
+
+    fun onWebIdentifyFreshNumber(tabId: Int) {
+        val currentState = _uiState.value
+        val tab = currentState.webTabs.firstOrNull { it.tabId == tabId } ?: return
+        if (!tab.isIdentifyStage || tab.accountOutcome != WebAccountOutcome.IN_PROGRESS) return
+
+        updateTab(tabId) {
+            it.copy(
+                isIdentifyStage = false,
+                isIdentifySearchSubmitted = false,
+                url = UserPrefs.TARGET_FACEBOOK_URL,
+                pageTitle = "limited.facebook.com/reg/",
+                errorMessage = null,
+                statusMessage = "Fresh number confirmed — opening registration..."
+            )
+        }
+        _webCommands.tryEmit(
+            WebViewCommand.ClearTabAndLoadUrl(
+                tabId = tabId,
+                url = UserPrefs.TARGET_FACEBOOK_URL,
+                clearGlobalCookies = currentState.webTabs.size <= 1
+            )
+        )
+        val queryNum = tab.allocatedNumber?.let { it.noPlusNumber.ifBlank { it.fullNumber } }.orEmpty()
+        if (queryNum.isNotBlank() && pollingJobs[tabId]?.isActive != true) {
+            startOtpPollingForTab(tabId, queryNum)
+        }
+    }
+
+    fun onWebIdentifyAccountFound(tabId: Int) {
+        val currentState = _uiState.value
+        val tab = currentState.webTabs.firstOrNull { it.tabId == tabId } ?: return
+        if (!tab.isIdentifyStage || tab.accountOutcome != WebAccountOutcome.IN_PROGRESS) return
+        if (tab.isRequestingNumber) return
+
+        cancelPollingJobs(tabId)
+        if (tab.identifyRetries >= 50) {
+            onWebAccountFailed(tabId, "No fresh number found (retry limit)")
+            return
+        }
+
+        updateTab(tabId) {
+            it.copy(
+                identifyRetries = it.identifyRetries + 1,
+                isIdentifyStage = true,
+                isIdentifySearchSubmitted = false,
+                allocatedNumber = null,
+                isPollingOtp = false,
+                pollElapsedSeconds = 0,
+                receivedOtp = null,
+                url = UserPrefs.TARGET_IDENTIFY_URL,
+                pageTitle = "limited.facebook.com/login/identify/",
+                errorMessage = null,
+                statusMessage = "Account found — requesting new number..."
+            )
+        }
+        _webCommands.tryEmit(
+            WebViewCommand.ClearTabAndLoadUrl(
+                tabId = tabId,
+                url = UserPrefs.TARGET_IDENTIFY_URL,
+                clearGlobalCookies = currentState.webTabs.size <= 1
+            )
+        )
+        requestNumberForTab(tabId)
     }
 
     fun setShowWebViews(show: Boolean) {
@@ -610,6 +674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 accountOutcome = WebAccountOutcome.IN_PROGRESS,
                 failureReason = null,
                 isRequestingNumber = true,
+                isIdentifySearchSubmitted = false,
                 isPollingOtp = false,
                 pollElapsedSeconds = 0,
                 receivedOtp = null,
@@ -627,19 +692,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is RcHubResult.Success -> {
                     val numberData = res.data
                     val phoneValue = numberData.fullNumber.ifBlank { "+${numberData.noPlusNumber}" }
+                    val isStillIdentify = _uiState.value.webTabs.firstOrNull { it.tabId == tabId }?.isIdentifyStage == true
                     updateTab(tabId) {
                         it.copy(
                             isRequestingNumber = false,
                             allocatedNumber = numberData,
                             errorMessage = null,
-                            statusMessage = "Number $phoneValue — filling form..."
+                            statusMessage = if (it.isIdentifyStage) {
+                                "Checking $phoneValue..."
+                            } else {
+                                "Number $phoneValue — filling form..."
+                            }
                         )
                     }
                     if (phoneValue.isNotBlank()) {
                         _webCommands.tryEmit(WebViewCommand.FillPhone(tabId, phoneValue, copyToClipboard = false))
                     }
                     val queryNum = numberData.noPlusNumber.ifBlank { numberData.fullNumber }
-                    if (queryNum.isNotBlank()) {
+                    if (!isStillIdentify && queryNum.isNotBlank()) {
                         startOtpPollingForTab(tabId, queryNum)
                     }
                 }

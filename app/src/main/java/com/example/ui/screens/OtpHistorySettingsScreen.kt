@@ -196,16 +196,16 @@ fun OtpHistorySettingsScreen(
                             Text("Save Key", fontWeight = FontWeight.Bold)
                         }
 
-                        if (apiKeyDraft != UserPrefs.DEFAULT_API_KEY) {
+                        if (apiKeyDraft.isNotBlank()) {
                             OutlinedButton(
                                 onClick = {
-                                    apiKeyDraft = UserPrefs.DEFAULT_API_KEY
-                                    onSaveApiKey(UserPrefs.DEFAULT_API_KEY)
+                                    apiKeyDraft = ""
+                                    onSaveApiKey("")
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("reset_default_api_key_button")
+                                modifier = Modifier.testTag("clear_api_key_button")
                             ) {
-                                Text("Default")
+                                Text("Clear")
                             }
                         }
                     }

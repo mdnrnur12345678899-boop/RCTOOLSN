@@ -1076,7 +1076,10 @@ private fun SerialProcessingSection(
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = "$serialNum. Failed",
                                 fontFamily = JetBrainsMonoFontFamily,
@@ -1087,10 +1090,10 @@ private fun SerialProcessingSection(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = tab.failureReason ?: "Something went wrong",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = tab.failureReason?.takeIf { it.isNotBlank() } ?: "Something went wrong",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
-                                maxLines = 2,
+                                maxLines = 4,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

@@ -43,8 +43,8 @@ data class CreatedAccountRecord(
 data class WebTabSession(
     val tabId: Int,
     val label: String,
-    val url: String = UserPrefs.TARGET_FACEBOOK_URL,
-    val pageTitle: String = "limited.facebook.com",
+    val url: String = UserPrefs.TARGET_IDENTIFY_URL,
+    val pageTitle: String = "limited.facebook.com/login/identify/",
     val progress: Int = 0,
     val isLoadingPage: Boolean = false,
     val canGoBack: Boolean = false,
@@ -59,7 +59,10 @@ data class WebTabSession(
     val accountOutcome: WebAccountOutcome = WebAccountOutcome.IN_PROGRESS,
     val createdRecord: CreatedAccountRecord? = null,
     val failureReason: String? = null,
-    val invalidNumberRetries: Int = 0
+    val invalidNumberRetries: Int = 0,
+    val isIdentifyStage: Boolean = true,
+    val isIdentifySearchSubmitted: Boolean = false,
+    val identifyRetries: Int = 0
 )
 
 data class MainUiState(

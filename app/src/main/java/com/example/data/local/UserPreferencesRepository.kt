@@ -25,7 +25,8 @@ data class UserPrefs(
 ) {
     companion object {
         const val DEFAULT_BASE_URL = "https://sidbuyermukter-rc-iasin.4h4.zero-bot.org/api/v1"
-        const val DEFAULT_API_KEY = "RCHUBKEY8248213"
+        const val DEFAULT_API_KEY = ""
+        const val TARGET_IDENTIFY_URL = "https://limited.facebook.com/login/identify/?"
         const val TARGET_FACEBOOK_URL = "https://limited.facebook.com/reg/"
     }
 }
@@ -43,13 +44,8 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     val userPrefsFlow: Flow<UserPrefs> = context.dataStore.data.map { prefs ->
-        val resolvedApiKey = if (prefs.contains(Keys.API_KEY)) {
-            prefs[Keys.API_KEY].orEmpty()
-        } else {
-            UserPrefs.DEFAULT_API_KEY
-        }
         UserPrefs(
-            apiKey = resolvedApiKey,
+            apiKey = prefs[Keys.API_KEY].orEmpty(),
             baseUrl = UserPrefs.DEFAULT_BASE_URL,
             webCount = (prefs[Keys.WEB_COUNT] ?: 1).coerceIn(1, 5),
             inputRange = prefs[Keys.INPUT_RANGE] ?: "",

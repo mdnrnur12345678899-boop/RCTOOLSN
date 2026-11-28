@@ -156,17 +156,27 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
         Triple(AppDestination.OTP_API, stringResource(R.string.nav_otp_api), Pair(Icons.Filled.Key, Icons.Outlined.Key))
     )
 
+    val latestUiState by androidx.compose.runtime.rememberUpdatedState(uiState)
+    val getLiveTabSession: (Int) -> com.example.ui.state.WebTabSession? = { id ->
+        latestUiState.webTabs.firstOrNull { it.tabId == id }
+    }
+    val getLivePassword: () -> String = { latestUiState.inputPassword }
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (uiState.currentDestination != AppDestination.WEB && uiState.webTabs.isNotEmpty()) {
             HiddenWebViewHost(
                 webTabs = uiState.webTabs,
-                password = uiState.inputPassword,
+                getLiveTabSession = getLiveTabSession,
+                getLivePassword = getLivePassword,
                 webViewPool = webViewPool,
                 onUpdateTabWebState = viewModel::updateTabWebState,
                 onAccountCreated = viewModel::onWebAccountCreated,
                 onAccountFailed = viewModel::onWebAccountFailed,
                 onInvalidNumber = viewModel::onWebInvalidNumber,
-                onStepStatus = viewModel::onWebStepStatus
+                onStepStatus = viewModel::onWebStepStatus,
+                onIdentifySearchSubmitted = viewModel::onWebIdentifySearchSubmitted,
+                onIdentifyFreshNumber = viewModel::onWebIdentifyFreshNumber,
+                onIdentifyAccountFound = viewModel::onWebIdentifyAccountFound
             )
         }
 

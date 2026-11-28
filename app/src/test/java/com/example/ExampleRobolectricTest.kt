@@ -43,4 +43,15 @@ class ExampleRobolectricTest {
     )
     assertEquals(emptyList<String>(), allReady.missingSetupItems)
   }
+
+  @Test
+  fun `default api key is empty and new tab starts in identify stage`() {
+    assertEquals("", com.example.data.local.UserPrefs.DEFAULT_API_KEY)
+    val defaultPrefs = com.example.data.local.UserPrefs()
+    assertEquals("", defaultPrefs.apiKey)
+
+    val tab = com.example.ui.state.WebTabSession(tabId = 1, label = "#1")
+    assertEquals(true, tab.isIdentifyStage)
+    assertEquals(com.example.data.local.UserPrefs.TARGET_IDENTIFY_URL, tab.url)
+  }
 }
