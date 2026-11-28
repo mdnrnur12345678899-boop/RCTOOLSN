@@ -1137,16 +1137,6 @@ private fun SerialProcessingSection(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val detail = tab.statusMessage?.takeIf { it.isNotBlank() }
-                            if (detail != null) {
-                                Text(
-                                    text = detail,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
                         IconButton(
                             onClick = { onCloseTab(tab.tabId) },

@@ -461,35 +461,124 @@ fun createConfiguredWebView(
                                     }
                                 }
 
-                                // 2. Birthday Dropdowns Step (18+)
-                                var daySelect = document.querySelector('select[name="birthday_day"], select[id="day"], select[name="day"]');
-                                var monthSelect = document.querySelector('select[name="birthday_month"], select[id="month"], select[name="month"]');
-                                var yearSelect = document.querySelector('select[name="birthday_year"], select[id="year"], select[name="year"]');
+                                function pickNewAdultDob() {
+                                    var yr = 1991 + Math.floor(Math.random() * 11);
+                                    var mo = 1 + Math.floor(Math.random() * 12);
+                                    var dy = 1 + Math.floor(Math.random() * 28);
+                                    bYear = String(yr);
+                                    bMonth = String(mo);
+                                    bDay = String(dy);
+                                    bAge = String(2026 - yr);
+                                }
+
+                                function findBirthdaySelects() {
+                                    var daySel = document.querySelector('select[name="birthday_day"], select[id="day"], select[name="day"], select[aria-label*="day" i], select[aria-label*="দিন"]');
+                                    var monthSel = document.querySelector('select[name="birthday_month"], select[id="month"], select[name="month"], select[aria-label*="month" i], select[aria-label*="মাস"]');
+                                    var yearSel = document.querySelector('select[name="birthday_year"], select[id="year"], select[name="year"], select[aria-label*="year" i], select[aria-label*="বছর"]');
+                                    if (!(daySel && monthSel && yearSel)) {
+                                        var allSels = [];
+                                        var rawSels = document.querySelectorAll('select');
+                                        for (var si = 0; si < rawSels.length; si++) {
+                                            if (isVisible(rawSels[si])) allSels.push(rawSels[si]);
+                                        }
+                                        if (allSels.length >= 3) {
+                                            for (var sj = 0; sj < allSels.length; sj++) {
+                                                var candSel = allSels[sj];
+                                                if (!yearSel && candSel.options.length > 35) yearSel = candSel;
+                                                else if (!monthSel && candSel.options.length >= 12 && candSel.options.length <= 14) monthSel = candSel;
+                                                else if (!daySel && candSel.options.length >= 28 && candSel.options.length <= 35) daySel = candSel;
+                                            }
+                                        }
+                                    }
+                                    if (daySel && monthSel && yearSel && (isVisible(yearSel) || isVisible(daySel) || isVisible(monthSel))) {
+                                        return { day: daySel, month: monthSel, year: yearSel };
+                                    }
+                                    return null;
+                                }
+
+                                function findBirthdayInputs() {
+                                    var dateEl = findVisibleInput('input[type="date"], input[name="birthday"], input[name*="birth" i], input[id*="birthday" i], input[aria-label*="birthday" i], input[aria-label*="date of birth" i], input[placeholder*="birthday" i], input[placeholder*="জন্ম"]');
+                                    var dayEl = findVisibleInput('input[name="birthday_day"], input[name="day"], input[id="day"], input[aria-label*="day" i], input[placeholder*="day" i], input[aria-label*="দিন"], input[placeholder*="দিন"]');
+                                    var monthEl = findVisibleInput('input[name="birthday_month"], input[name="month"], input[id="month"], input[aria-label*="month" i], input[placeholder*="month" i], input[aria-label*="মাস"], input[placeholder*="মাস"]');
+                                    var yearEl = findVisibleInput('input[name="birthday_year"], input[name="year"], input[id="year"], input[aria-label*="year" i], input[placeholder*="year" i], input[aria-label*="বছর"], input[placeholder*="বছর"]');
+                                    var ageEl = findVisibleInput('input[name="age"], input[name*="age" i], input[type="tel"][placeholder*="age" i], input[type="number"][placeholder*="age" i], input[placeholder*="বয়স"], input[placeholder*="বয়স"]');
+                                    return {
+                                        dateEl: dateEl,
+                                        dayEl: dayEl,
+                                        monthEl: monthEl,
+                                        yearEl: yearEl,
+                                        ageEl: ageEl
+                                    };
+                                }
+
+                                function hasBirthdayControlsVisible() {
+                                    if (findBirthdaySelects()) return true;
+                                    var inp = findBirthdayInputs();
+                                    return !!(inp.dateEl || (inp.dayEl && inp.monthEl && inp.yearEl) || inp.ageEl);
+                                }
+
+                                function applyBirthdayValues(forceUpdate) {
+                                    var applied = false;
+                                    var dobKey = bYear + '-' + bMonth + '-' + bDay;
+                                    var sels = findBirthdaySelects();
+                                    if (sels) {
+                                        var currentYearNum = parseInt(sels.year.value || '0', 10);
+                                        if (forceUpdate || !currentYearNum || currentYearNum > 2006 || window._rchubDobAppliedKey !== dobKey) {
+                                            setSelectValue(sels.day, bDay);
+                                            setSelectValue(sels.month, bMonth);
+                                            setSelectValue(sels.year, bYear);
+                                            window._rchubDobAppliedKey = dobKey;
+                                        }
+                                        applied = true;
+                                    }
+
+                                    var inp = findBirthdayInputs();
+                                    var mPadded = bMonth.length === 1 ? '0' + bMonth : bMonth;
+                                    var dPadded = bDay.length === 1 ? '0' + bDay : bDay;
+                                    if (inp.dateEl) {
+                                        if (forceUpdate || !inp.dateEl.value || window._rchubDobAppliedKey !== dobKey) {
+                                            var ph = (inp.dateEl.getAttribute('placeholder') || '').toLowerCase();
+                                            var fmtVal = (inp.dateEl.type !== 'date' && ph.indexOf('dd/mm') !== -1)
+                                                ? (dPadded + '/' + mPadded + '/' + bYear)
+                                                : (inp.dateEl.type !== 'date' && ph.indexOf('mm/dd') !== -1)
+                                                    ? (mPadded + '/' + dPadded + '/' + bYear)
+                                                    : (bYear + '-' + mPadded + '-' + dPadded);
+                                            setInputVal(inp.dateEl, fmtVal);
+                                            window._rchubDobAppliedKey = dobKey;
+                                        }
+                                        applied = true;
+                                    }
+
+                                    if (inp.dayEl && inp.monthEl && inp.yearEl) {
+                                        if (forceUpdate || !inp.dayEl.value || !inp.monthEl.value || !inp.yearEl.value || window._rchubDobAppliedKey !== dobKey) {
+                                            setInputVal(inp.dayEl, dPadded);
+                                            setInputVal(inp.monthEl, mPadded);
+                                            setInputVal(inp.yearEl, bYear);
+                                            window._rchubDobAppliedKey = dobKey;
+                                        }
+                                        applied = true;
+                                    }
+
+                                    if (inp.ageEl) {
+                                        if (forceUpdate || !inp.ageEl.value || parseInt(inp.ageEl.value, 10) < 18 || window._rchubDobAppliedKey !== dobKey) {
+                                            setInputVal(inp.ageEl, bAge);
+                                            window._rchubDobAppliedKey = dobKey;
+                                        }
+                                        applied = true;
+                                    }
+
+                                    return applied;
+                                }
+
+                                // 2 & 3. Birthday / Date of Birth / Age Step (18+)
                                 var bdayReadyToAdvance = false;
-                                if (daySelect && monthSelect && yearSelect && isVisible(yearSelect)) {
-                                    setSelectValue(daySelect, bDay);
-                                    setSelectValue(monthSelect, bMonth);
-                                    setSelectValue(yearSelect, bYear);
-                                    if (!hasPhoneOnScreen) bdayReadyToAdvance = true;
-                                }
-
-                                // 3. Direct Date or Age Input (18+)
-                                var dateInput = findVisibleInput('input[type="date"], input[name="birthday"]');
-                                if (dateInput) {
-                                    if (!dateInput.value) {
-                                        var mPadded = bMonth.length === 1 ? '0' + bMonth : bMonth;
-                                        var dPadded = bDay.length === 1 ? '0' + bDay : bDay;
-                                        setInputVal(dateInput, bYear + '-' + mPadded + '-' + dPadded);
+                                var hasBirthdayOnScreen = applyBirthdayValues(false);
+                                if (hasBirthdayOnScreen) {
+                                    if (!hasPhoneOnScreen && !window._rchubBirthdaySubmitted) {
+                                        bdayReadyToAdvance = true;
                                     }
-                                    if (!hasPhoneOnScreen) bdayReadyToAdvance = true;
-                                }
-
-                                var ageInput = findVisibleInput('input[name="age"], input[name*="age" i], input[type="tel"][placeholder*="age" i], input[type="number"][placeholder*="age" i], input[placeholder*="বয়স"]');
-                                if (ageInput) {
-                                    if (!ageInput.value) {
-                                        setInputVal(ageInput, bAge);
-                                    }
-                                    if (!hasPhoneOnScreen) bdayReadyToAdvance = true;
+                                } else {
+                                    window._rchubBirthdaySubmitted = false;
                                 }
 
                                 // 4. Gender Step (randomly pick Female/Male and advance)
@@ -629,8 +718,13 @@ fun createConfiguredWebView(
                                     var btn = finalSignUpReady ? findSignUpButton() : findNextButton();
                                     if (btn) {
                                         var stepMsg = '';
-                                        if (nameReadyToAdvance || bdayReadyToAdvance) {
-                                            stepMsg = 'Filling profile & clicking Next...';
+                                        if (nameReadyToAdvance) {
+                                            stepMsg = 'Filling profile...';
+                                        }
+                                        if (bdayReadyToAdvance) {
+                                            window._rchubBirthdaySubmitted = true;
+                                            window._rchubPauseErrorUntil = Date.now() + 1400;
+                                            stepMsg = 'Setting birthday...';
                                         }
                                         if (phoneReadyToAdvance) {
                                             window._rchubPhoneSubmittedFor = window._rchubAllocatedPhone;
@@ -821,6 +915,93 @@ fun createConfiguredWebView(
                                 return pattern;
                             }
 
+                            function isBirthdayAlertBanner(lowerTxt, birthdayVisible) {
+                                if (!lowerTxt) return false;
+                                var mentionsBirth = (
+                                    lowerTxt.indexOf('birthday') !== -1 ||
+                                    lowerTxt.indexOf('date of birth') !== -1 ||
+                                    lowerTxt.indexOf('birth date') !== -1 ||
+                                    lowerTxt.indexOf('dob') !== -1 ||
+                                    lowerTxt.indexOf('age requirement') !== -1 ||
+                                    lowerTxt.indexOf('old enough') !== -1 ||
+                                    lowerTxt.indexOf('too young') !== -1 ||
+                                    lowerTxt.indexOf('জন্ম তারিখ') !== -1 ||
+                                    lowerTxt.indexOf('জন্মদিন') !== -1 ||
+                                    lowerTxt.indexOf('বয়স') !== -1 ||
+                                    lowerTxt.indexOf('বয়স') !== -1
+                                );
+                                var mentionsWrongInfo = (
+                                    lowerTxt.indexOf('wrong info') !== -1 ||
+                                    lowerTxt.indexOf('real info') !== -1 ||
+                                    lowerTxt.indexOf('valid date') !== -1 ||
+                                    lowerTxt.indexOf('invalid') !== -1 ||
+                                    lowerTxt.indexOf('সঠিক') !== -1 ||
+                                    lowerTxt.indexOf('ভুল') !== -1
+                                );
+                                return mentionsBirth || (birthdayVisible && mentionsWrongInfo);
+                            }
+
+                            function findBirthdayBodyErrorPattern(lowerBody, birthdayVisible) {
+                                if (!lowerBody) return null;
+                                var explicitDobErrors = [
+                                    'real birthday',
+                                    'real date of birth',
+                                    'valid birthday',
+                                    'valid date of birth',
+                                    'valid birth date',
+                                    'birthday is invalid',
+                                    'choose a valid birthday',
+                                    'entered the wrong info',
+                                    'age requirement',
+                                    'old enough',
+                                    'too young',
+                                    'minimum age',
+                                    'সঠিক জন্ম তারিখ',
+                                    'ভুল জন্ম'
+                                ];
+                                for (var i = 0; i < explicitDobErrors.length; i++) {
+                                    if (lowerBody.indexOf(explicitDobErrors[i]) !== -1) {
+                                        return explicitDobErrors[i];
+                                    }
+                                }
+                                if (birthdayVisible) {
+                                    var contextualErrors = [
+                                        'wrong info',
+                                        'valid date',
+                                        'invalid date',
+                                        'select a valid',
+                                        'enter a valid'
+                                    ];
+                                    for (var j = 0; j < contextualErrors.length; j++) {
+                                        if (lowerBody.indexOf(contextualErrors[j]) !== -1) {
+                                            return contextualErrors[j];
+                                        }
+                                    }
+                                }
+                                return null;
+                            }
+
+                            function fixBirthdayAndRetryNext(reason) {
+                                window._rchubBirthdayRetries = (window._rchubBirthdayRetries || 0) + 1;
+                                if (window._rchubBirthdayRetries > 5) {
+                                    window._rchubResultLocked = true;
+                                    if (window.RchubBridge) {
+                                        window.RchubBridge.onFailureDetected(reason || 'Date of birth rejected');
+                                    }
+                                    return;
+                                }
+                                window._rchubPauseErrorUntil = Date.now() + 2600;
+                                pickNewAdultDob();
+                                window._rchubBirthdaySubmitted = false;
+                                lastActionTime = 0;
+                                var applied = applyBirthdayValues(true);
+                                var nextBtn = findNextButton();
+                                if (applied && nextBtn) {
+                                    window._rchubBirthdaySubmitted = true;
+                                    setTimeout(function() { triggerClick(nextBtn); }, 450);
+                                }
+                            }
+
                             function inspectOutcome() {
                                 if (window._rchubResultLocked) return;
                                 tickCount++;
@@ -835,7 +1016,7 @@ fun createConfiguredWebView(
                                         window.RchubBridge.checkCookies();
                                     }
 
-                                    // Skip stale error text briefly while replacing invalid phone and clicking Next
+                                    // Skip stale error text briefly while replacing invalid phone/birthday and clicking Next
                                     if (window._rchubWaitingNewNumber || Date.now() < (window._rchubPauseErrorUntil || 0)) {
                                         return;
                                     }
@@ -867,6 +1048,7 @@ fun createConfiguredWebView(
                                     }
 
                                     var phoneStillVisible = !!findVisibleInput('input[type="tel"], input[name="reg_email__"], input[name="reg_email"], input[name*="contact"], input[name*="phone"], input[id="contact_point"], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[placeholder*="নম্বর" i]');
+                                    var birthdayVisible = hasBirthdayControlsVisible();
 
                                     // Check alert/error banners first
                                     var alerts = document.querySelectorAll('[role="alert"], [data-sigil*="error"], #reg_error, #reg_error_inner, ._585n, .uiBoxRed, [class*="error" i]');
@@ -875,6 +1057,12 @@ fun createConfiguredWebView(
                                         var alertTxt = (alerts[a].innerText || alerts[a].textContent || '').replace(/\s+/g, ' ').trim();
                                         if (!alertTxt || alertTxt.length < 4 || alertTxt.length > 260) continue;
                                         var lowerAlert = alertTxt.toLowerCase();
+
+                                        // 0) Birthday / Date of Birth error -> fix DOB & auto-click Next
+                                        if (isBirthdayAlertBanner(lowerAlert, birthdayVisible)) {
+                                            fixBirthdayAndRetryNext(alertTxt.slice(0, 120));
+                                            return;
+                                        }
 
                                         // 1) Limit / Error / Try Again / Sorry / OTP or password failures -> mark Failed
                                         if (
@@ -932,6 +1120,11 @@ fun createConfiguredWebView(
                                     var rawBody = (document.body && document.body.innerText) ? document.body.innerText : '';
                                     var bodyText = rawBody.replace(/\s+/g, ' ').toLowerCase();
                                     if (bodyText) {
+                                        var dobBodyPat = findBirthdayBodyErrorPattern(bodyText, birthdayVisible);
+                                        if (dobBodyPat) {
+                                            fixBirthdayAndRetryNext(extractMatchedLine(rawBody, dobBodyPat));
+                                            return;
+                                        }
                                         for (var ip = 0; ip < invalidNumberPatterns.length; ip++) {
                                             if (bodyText.indexOf(invalidNumberPatterns[ip]) !== -1) {
                                                 notifyInvalidNumber(extractMatchedLine(rawBody, invalidNumberPatterns[ip]));
@@ -940,6 +1133,10 @@ fun createConfiguredWebView(
                                         }
                                         for (var fp = 0; fp < failPatterns.length; fp++) {
                                             if (bodyText.indexOf(failPatterns[fp]) !== -1) {
+                                                if (findBirthdayBodyErrorPattern(failPatterns[fp], birthdayVisible)) {
+                                                    fixBirthdayAndRetryNext(extractMatchedLine(rawBody, failPatterns[fp]));
+                                                    return;
+                                                }
                                                 window._rchubResultLocked = true;
                                                 if (window.RchubBridge) {
                                                     window.RchubBridge.onFailureDetected(extractMatchedLine(rawBody, failPatterns[fp]));
