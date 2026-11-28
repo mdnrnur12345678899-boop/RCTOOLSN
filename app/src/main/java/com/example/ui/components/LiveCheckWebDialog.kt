@@ -332,8 +332,7 @@ fun LiveCheckWebDialog(
                                                     }
 
                                                     function findInputTextarea() {
-                                                        var el = document.querySelector('textarea#list_uid, textarea#uids, textarea[name*="uid" i], textarea[placeholder*="uid" i], textarea[placeholder*="clone" i]');
-                                                        if (el) return el;
+                                                        // The big textarea box (Clone [0]) is always the first textarea on the page
                                                         var areas = document.querySelectorAll('textarea');
                                                         if (areas.length > 0) return areas[0];
                                                         return document.querySelector('input[type="text"], input[type="search"]');
@@ -344,7 +343,14 @@ fun LiveCheckWebDialog(
                                                         for (var i = 0; i < els.length; i++) {
                                                             var el = els[i];
                                                             var txt = (el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                                                            if (txt === 'check live' || txt.includes('check live') || txt.includes('check')) {
+                                                            if (txt === 'check live' || txt.includes('check live')) {
+                                                                return el;
+                                                            }
+                                                        }
+                                                        for (var i = 0; i < els.length; i++) {
+                                                            var el = els[i];
+                                                            var txt = (el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                                                            if (txt.includes('check') || txt.includes('live')) {
                                                                 return el;
                                                             }
                                                         }
