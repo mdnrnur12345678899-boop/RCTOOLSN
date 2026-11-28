@@ -650,18 +650,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val targetSet = uids.toSet()
         _uiState.update { state ->
             state.copy(
-                liveCheckDialogOpen = true,
+                liveCheckDialogOpen = false,
                 liveCheckTargetUids = uids,
                 liveCheckLiveUids = emptySet(),
                 liveCheckDieUids = emptySet(),
-                liveCheckStatusText = "Opening dongvanfb.net (${uids.size} UID)...",
+                liveCheckStatusText = "Checking ${uids.size} UID in background...",
                 isLiveChecking = true,
                 createdAccounts = state.createdAccounts.map { rec ->
                     if (rec.cUser in targetSet) rec.copy(liveStatus = LiveCheckStatus.CHECKING) else rec
                 },
                 savedHistory = state.savedHistory.map { rec ->
                     if (rec.cUser in targetSet) rec.copy(liveStatus = LiveCheckStatus.CHECKING) else rec
-                }
+                },
+                snackbarMessage = "Checking Live status for ${uids.size} UID..."
             )
         }
     }
@@ -675,11 +676,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onLiveCheckProgress(liveUids: Set<String>, dieUids: Set<String>, statusText: String) {
         var updatedCreatedToSave: List<CreatedAccountRecord>? = null
         var updatedHistoryToSave: List<CreatedAccountRecord>? = null
+        var liveCount = 0
+        var dieCount = 0
+
         _uiState.update { state ->
             val targetSet = state.liveCheckTargetUids.toSet()
             val mergedLive = state.liveCheckLiveUids + liveUids
             val mergedDie = (state.liveCheckDieUids + dieUids) - mergedLive
-            val allResolved = targetSet.isNotEmpty() && targetSet.all { it in mergedLive || it in mergedDie }
+            liveCount = mergedLive.size
+            dieCount = mergedDie.size
 
             val newCreated = state.createdAccounts.map { rec ->
                 when {
@@ -706,10 +711,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(
                 liveCheckLiveUids = mergedLive,
                 liveCheckDieUids = mergedDie,
-                liveCheckStatusText = statusText.ifBlank { state.liveCheckStatusText },
-                isLiveChecking = !allResolved,
+                liveCheckStatusText = statusText,
+                isLiveChecking = false,
                 createdAccounts = newCreated,
-                savedHistory = newHistory
+                savedHistory = newHistory,
+                snackbarMessage = "Live Check Complete: $liveCount LIVE, $dieCount DIE"
             )
         }
         updatedCreatedToSave?.let { list ->
@@ -721,32 +727,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeLiveCheckDialog() {
-        var updatedCreatedToSave: List<CreatedAccountRecord>? = null
-        var updatedHistoryToSave: List<CreatedAccountRecord>? = null
-        _uiState.update { state ->
-            val cleanCreated = state.createdAccounts.map { rec ->
-                if (rec.liveStatus == LiveCheckStatus.CHECKING) rec.copy(liveStatus = LiveCheckStatus.UNCHECKED) else rec
-            }
-            if (cleanCreated != state.createdAccounts) updatedCreatedToSave = cleanCreated
-
-            val cleanHistory = state.savedHistory.map { rec ->
-                if (rec.liveStatus == LiveCheckStatus.CHECKING) rec.copy(liveStatus = LiveCheckStatus.UNCHECKED) else rec
-            }
-            if (cleanHistory != state.savedHistory) updatedHistoryToSave = cleanHistory
-
-            state.copy(
-                liveCheckDialogOpen = false,
-                isLiveChecking = false,
-                createdAccounts = cleanCreated,
-                savedHistory = cleanHistory
-            )
-        }
-        updatedCreatedToSave?.let { list ->
-            viewModelScope.launch { prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(list)) }
-        }
-        updatedHistoryToSave?.let { list ->
-            viewModelScope.launch { prefsRepo.saveSavedHistoryJson(encodeCreatedAccounts(list)) }
-        }
+        _uiState.update { it.copy(isLiveChecking = false, liveCheckDialogOpen = false) }
     }
 
     fun retryOtpForCreatedAccount(cUser: String) {

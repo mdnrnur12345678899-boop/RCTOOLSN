@@ -75,7 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.security.TamperGuard
 import com.example.ui.components.HiddenWebViewHost
-import com.example.ui.components.LiveCheckWebDialog
+import com.example.ui.components.HiddenLiveCheckHost
 import com.example.ui.components.handleWebViewCommand
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
@@ -379,16 +379,11 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
             )
         }
 
-        if (uiState.liveCheckDialogOpen) {
-            LiveCheckWebDialog(
+        if (uiState.isLiveChecking) {
+            HiddenLiveCheckHost(
                 targetUids = uiState.liveCheckTargetUids,
-                liveUids = uiState.liveCheckLiveUids,
-                dieUids = uiState.liveCheckDieUids,
-                statusText = uiState.liveCheckStatusText,
                 isChecking = uiState.isLiveChecking,
-                onStatusUpdate = viewModel::onLiveCheckStatusText,
-                onResultUpdate = viewModel::onLiveCheckProgress,
-                onDismiss = viewModel::closeLiveCheckDialog
+                onResultUpdate = viewModel::onLiveCheckProgress
             )
         }
     }
