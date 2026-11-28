@@ -650,11 +650,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val targetSet = uids.toSet()
         _uiState.update { state ->
             state.copy(
-                liveCheckDialogOpen = false,
+                liveCheckDialogOpen = true,
                 liveCheckTargetUids = uids,
                 liveCheckLiveUids = emptySet(),
                 liveCheckDieUids = emptySet(),
-                liveCheckStatusText = "Checking ${uids.size} UID in background...",
+                liveCheckStatusText = "Opening dongvanfb.net (${uids.size} UID)...",
                 isLiveChecking = true,
                 createdAccounts = state.createdAccounts.map { rec ->
                     if (rec.cUser in targetSet) rec.copy(liveStatus = LiveCheckStatus.CHECKING) else rec
@@ -662,7 +662,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 savedHistory = state.savedHistory.map { rec ->
                     if (rec.cUser in targetSet) rec.copy(liveStatus = LiveCheckStatus.CHECKING) else rec
                 },
-                snackbarMessage = "Checking Live status for ${uids.size} UID (hidden)..."
+                snackbarMessage = "Opening Live Check for ${uids.size} UID..."
             )
         }
     }
