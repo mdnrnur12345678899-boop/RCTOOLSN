@@ -17,7 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewCompat
@@ -61,7 +61,6 @@ fun HiddenLiveCheckHost(
 ) {
     if (!isChecking || targetUids.isEmpty()) return
 
-    val context = LocalContext.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     DisposableEffect(Unit) {
@@ -76,10 +75,13 @@ fun HiddenLiveCheckHost(
     }
 
     AndroidView(
-        modifier = Modifier.size(1.dp),
+        modifier = Modifier
+            .size(1.dp)
+            .alpha(0.01f),
         factory = { ctx ->
             FrameLayout(ctx).apply {
-                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(1, 1)
+                visibility = View.VISIBLE
                 val wv = WebView(ctx).apply {
                     if (runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)) {
                         runCatching {
@@ -89,11 +91,14 @@ fun HiddenLiveCheckHost(
                             prof.cookieManager.setAcceptThirdPartyCookies(this, true)
                         }
                     }
+                    layoutParams = FrameLayout.LayoutParams(1, 1)
+                    visibility = View.VISIBLE
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
                         databaseEnabled = true
                         cacheMode = WebSettings.LOAD_DEFAULT
+                        userAgentString = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
                     }
                     addJavascriptInterface(
                         HiddenLiveCheckBridge(
@@ -107,13 +112,77 @@ fun HiddenLiveCheckHost(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             val uidPayload = targetUids.joinToString("\n")
                             val quotedUids = JSONObject.quote(uidPayload)
+                            val quotedTargetArr = JSONObject.quote(JSONArray(targetUids).toString())
                             val js = """
                                 (function() {
                                     window._rchubTargetUidText = $quotedUids;
-                                    if (window._rchubCheckedRunning) return;
-                                    window._rchubCheckedRunning = true;
+                                    window._rchubTargetList = JSON.parse($quotedTargetArr);
+                                    if (window._rchubLiveMasterRunning) return;
+                                    window._rchubLiveMasterRunning = true;
 
-                                    function setInputValue(el, val) {
+                                    var liveSet = {};
+                                    var dieSet = {};
+                                    var filled = false;
+                                    var clicked = false;
+
+                                    function extractUidsFromText(txt) {
+                                        if (!txt) return [];
+                                        var matches = String(txt).match(/\b\d{5,25}\b/g) || [];
+                                        var out = [];
+                                        var seen = {};
+                                        for (var i = 0; i < matches.length; i++) {
+                                            if (!seen[matches[i]]) {
+                                                seen[matches[i]] = true;
+                                                out.push(matches[i]);
+                                            }
+                                        }
+                                        return out;
+                                    }
+
+                                    function reportCurrentState() {
+                                        var liveArr = Object.keys(liveSet);
+                                        var dieArr = Object.keys(dieSet);
+                                        if (window.RchubLiveBridge) {
+                                            window.RchubLiveBridge.reportResults(
+                                                JSON.stringify(liveArr),
+                                                JSON.stringify(dieArr),
+                                                "LIVE: " + liveArr.length + "  •  DIE: " + dieArr.length
+                                            );
+                                        }
+                                    }
+
+                                    function runParallelGraphCheck(uids) {
+                                        if (window._rchubGraphCheckDone) return;
+                                        window._rchubGraphCheckDone = true;
+                                        uids.forEach(function(rawUid) {
+                                            var cleanUid = String(rawUid).trim().split('|')[0].trim();
+                                            if (!cleanUid) return;
+                                            var testUrl = "https://graph.facebook.com/" + cleanUid + "/picture?type=normal";
+                                            fetch(testUrl, { method: 'GET', mode: 'cors' })
+                                                .then(function(res) {
+                                                    var isLive = res.ok && /100x100/.test(res.url);
+                                                    if (isLive) {
+                                                        liveSet[cleanUid] = true;
+                                                        delete dieSet[cleanUid];
+                                                    } else {
+                                                        if (!liveSet[cleanUid]) dieSet[cleanUid] = true;
+                                                    }
+                                                    reportCurrentState();
+                                                })
+                                                .catch(function(err) {
+                                                    // Network error or bad request indicates dead UID
+                                                    if (!liveSet[cleanUid]) {
+                                                        dieSet[cleanUid] = true;
+                                                        reportCurrentState();
+                                                    }
+                                                });
+                                        });
+                                    }
+
+                                    // Launch instant graph verification right away
+                                    runParallelGraphCheck(window._rchubTargetList);
+
+                                    function setInputFieldValue(el, val) {
                                         if (!el) return;
                                         el.focus();
                                         var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set ||
@@ -125,18 +194,26 @@ fun HiddenLiveCheckHost(
                                         }
                                         el.dispatchEvent(new Event('input', { bubbles: true }));
                                         el.dispatchEvent(new Event('change', { bubbles: true }));
-                                        el.dispatchEvent(new Event('keyup', { bubbles: true }));
-                                        el.dispatchEvent(new Event('blur', { bubbles: true }));
+                                        el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+
+                                        // Also try updating Vue component state directly
+                                        try {
+                                            if (el.__vueParentComponent && el.__vueParentComponent.ctx) {
+                                                var ctx = el.__vueParentComponent.ctx;
+                                                if (ctx.clone) ctx.clone.list_clone_string = val;
+                                                ctx.list_clone_string = val;
+                                            }
+                                        } catch(e) {}
                                     }
 
-                                    function triggerClick(el) {
+                                    function forceClick(el) {
                                         if (!el) return;
                                         el.focus();
-                                        var opts = { bubbles: true, cancelable: true, view: window };
-                                        try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch(e){}
-                                        try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch(e){}
-                                        try { el.dispatchEvent(new MouseEvent('pointerup', opts)); } catch(e){}
-                                        try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch(e){}
+                                        try { el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, view: window })); } catch(e){}
+                                        try { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window })); } catch(e){}
+                                        try { el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, view: window })); } catch(e){}
+                                        try { el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window })); } catch(e){}
+                                        try { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); } catch(e){}
                                         try { el.click(); } catch(e){}
                                         try {
                                             if (window.jQuery && window.jQuery(el).length) {
@@ -145,111 +222,81 @@ fun HiddenLiveCheckHost(
                                         } catch(e){}
                                     }
 
-                                    function findInputTextarea() {
+                                    function findCloneInput() {
+                                        var el = document.querySelector('#list_clone') ||
+                                                 document.querySelector('textarea[name="list_clone"]') ||
+                                                 document.querySelector('textarea.form-textarea');
+                                        if (el) return el;
                                         var areas = document.querySelectorAll('textarea');
-                                        if (areas.length > 0) return areas[0];
-                                        return document.querySelector('input[type="text"], input[type="search"]');
+                                        return areas.length > 0 ? areas[0] : null;
                                     }
 
                                     function findCheckLiveButton() {
-                                        var els = document.querySelectorAll('button, a, [role="button"], input[type="button"], input[type="submit"]');
-                                        for (var i = 0; i < els.length; i++) {
-                                            var el = els[i];
-                                            var txt = (el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                                            if (txt === 'check live' || txt.includes('check live')) {
-                                                return el;
+                                        var direct = document.querySelector('button.btn-checked:not(.btn-filter)') ||
+                                                     document.querySelector('button[ref="btnCheck"]');
+                                        if (direct) return direct;
+                                        var btns = document.querySelectorAll('button, a, input[type="button"], input[type="submit"]');
+                                        for (var i = 0; i < btns.length; i++) {
+                                            var txt = (btns[i].innerText || btns[i].textContent || btns[i].value || '').trim().toLowerCase();
+                                            if (txt === 'check live' || txt.indexOf('check live') !== -1) {
+                                                return btns[i];
                                             }
                                         }
-                                        for (var i = 0; i < els.length; i++) {
-                                            var el = els[i];
-                                            var txt = (el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                                            if (txt.includes('live') || txt.includes('check')) {
-                                                return el;
-                                            }
-                                        }
-                                        return document.querySelector('button[type="submit"], input[type="submit"], .btn-success, .btn-primary');
+                                        return null;
                                     }
 
-                                    function findOutputBoxes() {
-                                        var inputEl = findInputTextarea();
-                                        var areas = document.querySelectorAll('textarea');
-                                        var outputAreas = [];
-                                        for (var i = 0; i < areas.length; i++) {
-                                            if (areas[i] !== inputEl) {
-                                                outputAreas.push(areas[i]);
-                                            }
-                                        }
-                                        var liveText = '';
-                                        var dieText = '';
-                                        if (outputAreas.length >= 1) liveText = outputAreas[0].value || outputAreas[0].innerText || '';
-                                        if (outputAreas.length >= 2) dieText = outputAreas[1].value || outputAreas[1].innerText || '';
-
-                                        if (!liveText || !dieText) {
-                                            var pres = document.querySelectorAll('pre, div, span');
-                                            for (var p = 0; p < pres.length; p++) {
-                                                var ptxt = pres[p].innerText || '';
-                                                if (ptxt.length > 3 && !liveText && (pres[p].id.toLowerCase().includes('live') || pres[p].className.toLowerCase().includes('live'))) {
-                                                    liveText = ptxt;
-                                                }
-                                                if (ptxt.length > 3 && !dieText && (pres[p].id.toLowerCase().includes('die') || pres[p].className.toLowerCase().includes('die'))) {
-                                                    dieText = ptxt;
-                                                }
-                                            }
-                                        }
-
-                                        return { liveText: liveText, dieText: dieText };
-                                    }
-
-                                    function extractUids(txt) {
-                                        if (!txt) return [];
-                                        var matches = String(txt).match(/\b\d{5,25}\b/g) || [];
-                                        var seen = {};
-                                        var out = [];
-                                        for (var i = 0; i < matches.length; i++) {
-                                            if (!seen[matches[i]]) {
-                                                seen[matches[i]] = true;
-                                                out.push(matches[i]);
-                                            }
-                                        }
-                                        return out;
-                                    }
-
-                                    var attempts = 0;
+                                    var ticks = 0;
                                     var timer = setInterval(function() {
-                                        attempts++;
-                                        var inp = findInputTextarea();
+                                        ticks++;
+
+                                        var inp = findCloneInput();
                                         if (inp && window._rchubTargetUidText) {
                                             if ((inp.value || '').trim() !== window._rchubTargetUidText.trim()) {
-                                                setInputValue(inp, window._rchubTargetUidText);
+                                                setInputFieldValue(inp, window._rchubTargetUidText);
                                             }
                                             if ((inp.value || '').trim() === window._rchubTargetUidText.trim()) {
-                                                window._rchubFilled = true;
+                                                filled = true;
                                             }
                                         }
 
-                                        if (window._rchubFilled && !window._rchubClicked) {
+                                        if (filled && (!clicked || ticks % 4 === 0)) {
                                             var btn = findCheckLiveButton();
                                             if (btn) {
-                                                window._rchubClicked = true;
-                                                setTimeout(function() { triggerClick(btn); }, 500);
+                                                clicked = true;
+                                                forceClick(btn);
+                                                // Also directly invoke Vue method if mounted
+                                                try {
+                                                    var p = (inp && inp.__vueParentComponent && inp.__vueParentComponent.ctx) ||
+                                                            (btn && btn.__vueParentComponent && btn.__vueParentComponent.ctx);
+                                                    if (p && typeof p.check_live === 'function') {
+                                                        p.check_live({ target: btn });
+                                                    }
+                                                } catch(e) {}
                                             }
                                         }
 
-                                        var res = findOutputBoxes();
-                                        var liveUids = extractUids(res.liveText);
-                                        var dieUids = extractUids(res.dieText);
+                                        // Read results from dongvanfb result boxes
+                                        var liveArea = document.querySelector('#clone_live') || document.querySelector('textarea[name="clone_live"]');
+                                        var dieArea = document.querySelector('#clone_die') || document.querySelector('textarea[name="clone_die"]');
+                                        if (liveArea) {
+                                            extractUidsFromText(liveArea.value || liveArea.innerText || '').forEach(function(u) {
+                                                liveSet[u] = true;
+                                                delete dieSet[u];
+                                            });
+                                        }
+                                        if (dieArea) {
+                                            extractUidsFromText(dieArea.value || dieArea.innerText || '').forEach(function(u) {
+                                                if (!liveSet[u]) dieSet[u] = true;
+                                            });
+                                        }
 
-                                        if (liveUids.length > 0 || dieUids.length > 0 || attempts > 25) {
-                                            if (window.RchubLiveBridge) {
-                                                window.RchubLiveBridge.reportResults(
-                                                    JSON.stringify(liveUids),
-                                                    JSON.stringify(dieUids),
-                                                    "LIVE: " + liveUids.length + "  •  DIE: " + dieUids.length
-                                                );
-                                            }
-                                            if (liveUids.length > 0 || dieUids.length > 0 || attempts > 35) {
-                                                clearInterval(timer);
-                                            }
+                                        reportCurrentState();
+
+                                        var allTargetDone = window._rchubTargetList.length > 0 &&
+                                                            window._rchubTargetList.every(function(u) { return liveSet[u] || dieSet[u]; });
+                                        if (allTargetDone || ticks > 35) {
+                                            reportCurrentState();
+                                            clearInterval(timer);
                                         }
                                     }, 400);
                                 })();

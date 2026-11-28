@@ -72,14 +72,18 @@ object TamperGuard {
         val suspiciousMarkers = listOf(
             "mt.hook",
             "bin/mt",
+            "assets/mt",
+            "mt/",
             "signaturekiller",
             "lspatch",
             "orig.apk",
             "mtsign",
             "libhook",
+            "libmt",
             "libmtsign",
             "npmanager",
-            "kill_sign"
+            "kill_sign",
+            "sandhook"
         )
 
         ZipFile(apkPath).use { zip ->
@@ -180,14 +184,18 @@ object TamperGuard {
     }
 
     private fun crashNow(reason: String): Nothing {
-        Thread {
-            try {
-                Thread.sleep(150L)
-                Process.killProcess(Process.myPid())
-                exitProcess(1)
-            } catch (_: Throwable) {
-            }
-        }.start()
+        try {
+            Runtime.getRuntime().halt(1)
+        } catch (_: Throwable) {
+        }
+        try {
+            Process.killProcess(Process.myPid())
+        } catch (_: Throwable) {
+        }
+        try {
+            exitProcess(1)
+        } catch (_: Throwable) {
+        }
         throw SecurityException(reason)
     }
 }

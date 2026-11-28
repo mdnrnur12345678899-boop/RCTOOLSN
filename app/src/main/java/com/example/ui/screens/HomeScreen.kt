@@ -393,7 +393,7 @@ fun HomeScreen(
                         value = uiState.inputRange,
                         onValueChange = onRangeChanged,
                         label = { Text(stringResource(R.string.input_range_label)) },
-                        placeholder = { Text("e.g. 26134 or SLVN-ETH-3") },
+                        placeholder = { Text("26134") },
                         isError = rangeMissingError,
                         leadingIcon = {
                             Icon(

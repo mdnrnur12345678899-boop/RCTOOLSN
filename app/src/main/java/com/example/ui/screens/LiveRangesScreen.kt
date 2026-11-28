@@ -411,7 +411,6 @@ private fun RangeItemCard(
                 }
                 val meta = buildList {
                     if (item.provider.isNotBlank()) add(item.provider)
-                    if (item.hits > 0) add("${item.hits} hits")
                     if (item.lastAt > 0) add(formatTimestamp(item.lastAt))
                 }.joinToString(" • ")
                 if (meta.isNotBlank()) {
