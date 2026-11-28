@@ -1,0 +1,594 @@
+package com.example.ui.components
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.example.ui.viewmodel.WebViewCommand
+import org.json.JSONObject
+import kotlin.random.Random
+
+private val randomFirstNames = listOf("Rahim", "Karim", "Tanvir", "Sakib", "Mehedi", "Imran", "Hasan", "Rakibul", "Nayeem", "Arman", "Fahim", "Shahed", "Jubayer", "Fardin", "Abir", "Sohan", "Rifat")
+private val randomLastNames = listOf("Ahmed", "Hossain", "Islam", "Khan", "Chowdhury", "Talukder", "Sarker", "Mia", "Rahman", "Uddin", "Ali", "Siddique", "Mondal", "Hossain")
+
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+fun createConfiguredWebView(
+    context: Context,
+    tabId: Int,
+    initialUrl: String,
+    getAllocatedPhone: () -> String? = { null },
+    getPassword: () -> String? = { null },
+    onUpdateState: (
+        tabId: Int,
+        url: String?,
+        title: String?,
+        progress: Int?,
+        isLoading: Boolean?,
+        canGoBack: Boolean?,
+        canGoForward: Boolean?
+    ) -> Unit
+): WebView {
+    return WebView(context).apply {
+        layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        // Prevent parent LazyColumn/ScrollView from stealing scroll/touch gestures inside compact panes
+        setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+            }
+            false
+        }
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                onUpdateState(
+                    tabId,
+                    view?.url,
+                    view?.title,
+                    newProgress,
+                    newProgress < 100,
+                    view?.canGoBack(),
+                    view?.canGoForward()
+                )
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                onUpdateState(tabId, view?.url, title, null, null, view?.canGoBack(), view?.canGoForward())
+            }
+        }
+
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString().orEmpty()
+                return !(url.startsWith("https://") || url.startsWith("http://"))
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                onUpdateState(tabId, url, view?.title, 10, true, view?.canGoBack(), view?.canGoForward())
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                onUpdateState(tabId, url, view?.title, 100, false, view?.canGoBack(), view?.canGoForward())
+
+                // Continuous multi-step auto-fill and auto-click runner for SPA registration wizard
+                if (url != null && (url.contains("facebook.com") || url.contains("reg"))) {
+                    val fName = randomFirstNames.random(Random(System.currentTimeMillis() + tabId))
+                    val lName = randomLastNames.random(Random(System.currentTimeMillis() + tabId * 3))
+                    val escapedF = JSONObject.quote(fName)
+                    val escapedL = JSONObject.quote(lName)
+
+                    val randomYear = Random(System.currentTimeMillis() + tabId * 7).nextInt(1993, 2004) // 18+ age guaranteed
+                    val randomMonth = Random(System.currentTimeMillis() + tabId * 11).nextInt(1, 13)
+                    val randomDay = Random(System.currentTimeMillis() + tabId * 13).nextInt(1, 29)
+                    val randomAge = 2026 - randomYear
+
+                    val currentPhone = getAllocatedPhone()
+                    val currentPass = getPassword()
+                    val escapedPhone = if (!currentPhone.isNullOrBlank()) JSONObject.quote(currentPhone) else "null"
+                    val escapedPass = if (!currentPass.isNullOrBlank()) JSONObject.quote(currentPass) else "null"
+
+                    val js = """
+                        (function() {
+                            var passedPhone = $escapedPhone;
+                            var passedPass = $escapedPass;
+                            if (passedPhone) window._rchubAllocatedPhone = passedPhone;
+                            if (passedPass) window._rchubPassword = passedPass;
+
+                            if (window._rchubAutoRunning) return;
+                            window._rchubAutoRunning = true;
+
+                            var fName = $escapedF;
+                            var lName = $escapedL;
+                            var bDay = '$randomDay';
+                            var bMonth = '$randomMonth';
+                            var bYear = '$randomYear';
+                            var bAge = '$randomAge';
+
+                            var lastActionTime = 0;
+
+                            function isVisible(el) {
+                                return !!(el && (el.offsetParent !== null || el.getClientRects().length > 0));
+                            }
+
+                            function findVisibleInput(selector) {
+                                var list = document.querySelectorAll(selector);
+                                for (var i = 0; i < list.length; i++) {
+                                    if (isVisible(list[i])) return list[i];
+                                }
+                                return null;
+                            }
+
+                            function setInputVal(el, val) {
+                                if (!el) return;
+                                var proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                                var setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+                                if (setter) {
+                                    setter.call(el, val);
+                                } else {
+                                    el.value = val;
+                                }
+                                el.dispatchEvent(new Event('input', { bubbles: true }));
+                                el.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
+
+                            function triggerClick(el) {
+                                if (!el) return;
+                                var target = el.closest('button, [role="button"], a, input[type="submit"], input[type="button"]') || el;
+                                var opts = { bubbles: true, cancelable: true, view: window };
+                                try { target.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch(e){}
+                                try { target.dispatchEvent(new MouseEvent('mousedown', opts)); } catch(e){}
+                                try { target.dispatchEvent(new PointerEvent('pointerup', opts)); } catch(e){}
+                                try { target.dispatchEvent(new MouseEvent('mouseup', opts)); } catch(e){}
+                                target.click();
+                            }
+
+                            function digitsOnly(s) {
+                                return String(s || '').replace(/\D/g, '');
+                            }
+
+                            function findNextButton() {
+                                // Direct submit / websubmit buttons
+                                var submitBtns = document.querySelectorAll('button[name="websubmit"], button[type="submit"], input[type="submit"]');
+                                for (var s = 0; s < submitBtns.length; s++) {
+                                    if (isVisible(submitBtns[s])) return submitBtns[s];
+                                }
+
+                                // Common action button candidates
+                                var candidates = document.querySelectorAll('button, div[role="button"], a[role="button"], input[type="button"], span');
+                                for (var i = 0; i < candidates.length; i++) {
+                                    var el = candidates[i];
+                                    if (!isVisible(el)) continue;
+                                    var txt = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').trim().toLowerCase();
+                                    if (!txt) continue;
+                                    if (
+                                        txt === 'cancel' || txt === 'back' || txt === 'বাতিল' ||
+                                        txt.indexOf('create') !== -1 || txt.indexOf('log in') !== -1 ||
+                                        txt.indexOf('লগইন') !== -1 || txt.indexOf('email') !== -1 ||
+                                        txt.indexOf('ইমেইল') !== -1 || txt.indexOf('already have') !== -1
+                                    ) continue;
+                                    if (
+                                        txt === 'next' || txt === 'continue' || txt === 'submit' ||
+                                        txt === 'sign up' || txt === 'signup' || txt === 'register' ||
+                                        txt === 'পরবর্তী' || txt === 'সামনে' || txt === 'চালিয়ে যান' || txt === 'এগিয়ে যান' ||
+                                        txt === 'সাইন আপ' || txt === 'সাইন-আপ' || txt === 'নিবন্ধন' ||
+                                        txt.indexOf('next') === 0 || txt.indexOf('continue') === 0 ||
+                                        txt.indexOf('sign up') === 0 || txt.indexOf('সাইন আপ') === 0
+                                    ) {
+                                        return el.closest('button, [role="button"], a, input') || el;
+                                    }
+                                }
+
+                                // Facebook mobile touchable submit buttons
+                                var touchables = document.querySelectorAll('[data-sigil*="submit"]');
+                                for (var t = 0; t < touchables.length; t++) {
+                                    if (isVisible(touchables[t])) return touchables[t];
+                                }
+
+                                return null;
+                            }
+
+                            function findSignUpButton() {
+                                var submitBtns = document.querySelectorAll('button[name="websubmit"], button[type="submit"], input[type="submit"]');
+                                for (var s = 0; s < submitBtns.length; s++) {
+                                    if (isVisible(submitBtns[s])) return submitBtns[s];
+                                }
+
+                                var candidates = document.querySelectorAll('button, div[role="button"], a[role="button"], input[type="button"], span');
+                                for (var i = 0; i < candidates.length; i++) {
+                                    var el = candidates[i];
+                                    if (!isVisible(el)) continue;
+                                    var txt = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').trim().toLowerCase();
+                                    if (!txt) continue;
+                                    if (
+                                        txt.indexOf('create') !== -1 || txt.indexOf('log in') !== -1 ||
+                                        txt.indexOf('লগইন') !== -1 || txt.indexOf('email') !== -1 ||
+                                        txt.indexOf('ইমেইল') !== -1 || txt.indexOf('already have') !== -1
+                                    ) continue;
+                                    if (
+                                        txt === 'sign up' || txt === 'signup' || txt === 'register' ||
+                                        txt === 'সাইন আপ' || txt === 'সাইন-আপ' || txt === 'নিবন্ধন' ||
+                                        txt.indexOf('sign up') === 0 || txt.indexOf('সাইন আপ') === 0
+                                    ) {
+                                        return el.closest('button, [role="button"], a, input') || el;
+                                    }
+                                }
+                                return null;
+                            }
+
+                            function setSelectValue(selectElem, targetVal) {
+                                if (!selectElem) return false;
+                                var valStr = String(targetVal).trim();
+                                var valInt = parseInt(valStr, 10);
+                                var matched = false;
+
+                                for (var i = 0; i < selectElem.options.length; i++) {
+                                    var opt = selectElem.options[i];
+                                    var optVal = (opt.value || '').trim();
+                                    var optTxt = (opt.text || '').trim();
+                                    if (optVal === valStr || optTxt === valStr || (valInt && parseInt(optVal, 10) === valInt)) {
+                                        selectElem.selectedIndex = i;
+                                        matched = true;
+                                        break;
+                                    }
+                                }
+
+                                if (!matched && selectElem.options.length > 1) {
+                                    if (valInt && valInt > 1900 && selectElem.options.length > 20) {
+                                        selectElem.selectedIndex = Math.min(selectElem.options.length - 1, 24);
+                                    } else if (valInt >= 1 && valInt <= 12 && selectElem.options.length <= 13) {
+                                        selectElem.selectedIndex = Math.min(selectElem.options.length - 1, valInt);
+                                    } else {
+                                        selectElem.selectedIndex = 1;
+                                    }
+                                    matched = true;
+                                }
+
+                                selectElem.dispatchEvent(new Event('input', { bubbles: true }));
+                                selectElem.dispatchEvent(new Event('change', { bubbles: true }));
+                                return matched;
+                            }
+
+                            function runAutoSteps() {
+                                var now = Date.now();
+                                if (now - lastActionTime < 750) return;
+
+                                // Registration page auto-fill (/reg/)
+                                var hasPhoneOnScreen = false;
+                                var phoneReadyToAdvance = false;
+                                var phoneInput = findVisibleInput('input[type="tel"], input[name="reg_email__"], input[name="reg_email"], input[name*="contact"], input[name*="phone"], input[id="contact_point"], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[placeholder*="নম্বর" i], input[aria-label*="mobile" i], input[aria-label*="phone" i], input[aria-label*="নম্বর" i]');
+                                if (phoneInput) {
+                                    hasPhoneOnScreen = true;
+                                    if (window._rchubAllocatedPhone) {
+                                        var targetDigits = digitsOnly(window._rchubAllocatedPhone);
+                                        var currentDigits = digitsOnly(phoneInput.value);
+                                        if (targetDigits ? (currentDigits !== targetDigits) : (phoneInput.value !== window._rchubAllocatedPhone)) {
+                                            setInputVal(phoneInput, window._rchubAllocatedPhone);
+                                        }
+                                        var filledDigits = digitsOnly(phoneInput.value);
+                                        var isFilled = targetDigits ? (filledDigits === targetDigits) : (phoneInput.value === window._rchubAllocatedPhone);
+                                        if (isFilled && window._rchubPhoneSubmittedFor !== window._rchubAllocatedPhone) {
+                                            phoneReadyToAdvance = true;
+                                        }
+                                    }
+                                }
+
+                                // 1. Name Step
+                                var fnameInput = findVisibleInput('input[name="firstname"], input[id="firstname"], input[name*="first"]');
+                                var lnameInput = findVisibleInput('input[name="lastname"], input[id="lastname"], input[name*="last"]');
+                                var nameReadyToAdvance = false;
+                                if (fnameInput && lnameInput) {
+                                    if (!fnameInput.value) setInputVal(fnameInput, fName);
+                                    if (!lnameInput.value) setInputVal(lnameInput, lName);
+                                    if (fnameInput.value && lnameInput.value && !hasPhoneOnScreen) {
+                                        nameReadyToAdvance = true;
+                                    }
+                                }
+
+                                // 2. Birthday Dropdowns Step (18+)
+                                var daySelect = document.querySelector('select[name="birthday_day"], select[id="day"], select[name="day"]');
+                                var monthSelect = document.querySelector('select[name="birthday_month"], select[id="month"], select[name="month"]');
+                                var yearSelect = document.querySelector('select[name="birthday_year"], select[id="year"], select[name="year"]');
+                                var bdayReadyToAdvance = false;
+                                if (daySelect && monthSelect && yearSelect && isVisible(yearSelect)) {
+                                    setSelectValue(daySelect, bDay);
+                                    setSelectValue(monthSelect, bMonth);
+                                    setSelectValue(yearSelect, bYear);
+                                    if (!hasPhoneOnScreen) bdayReadyToAdvance = true;
+                                }
+
+                                // 3. Direct Date or Age Input (18+)
+                                var dateInput = findVisibleInput('input[type="date"], input[name="birthday"]');
+                                if (dateInput) {
+                                    if (!dateInput.value) {
+                                        var mPadded = bMonth.length === 1 ? '0' + bMonth : bMonth;
+                                        var dPadded = bDay.length === 1 ? '0' + bDay : bDay;
+                                        setInputVal(dateInput, bYear + '-' + mPadded + '-' + dPadded);
+                                    }
+                                    if (!hasPhoneOnScreen) bdayReadyToAdvance = true;
+                                }
+
+                                var ageInput = findVisibleInput('input[name="age"], input[name*="age" i], input[type="tel"][placeholder*="age" i], input[type="number"][placeholder*="age" i], input[placeholder*="বয়স"]');
+                                if (ageInput) {
+                                    if (!ageInput.value) {
+                                        setInputVal(ageInput, bAge);
+                                    }
+                                    if (!hasPhoneOnScreen) bdayReadyToAdvance = true;
+                                }
+
+                                // 4. Gender Step (randomly pick Female/Male and advance)
+                                var genderReadyToAdvance = false;
+                                var genderSelected = false;
+                                var genderRadios = document.querySelectorAll('input[type="radio"][name="sex"], input[type="radio"][name*="sex" i], input[type="radio"][name*="gender" i]');
+                                var visibleRadios = [];
+                                for (var g = 0; g < genderRadios.length; g++) {
+                                    var r = genderRadios[g];
+                                    var rHost = r.closest('label, div, li') || r;
+                                    if (isVisible(r) || isVisible(rHost)) {
+                                        visibleRadios.push(r);
+                                    }
+                                }
+                                if (visibleRadios.length > 0) {
+                                    var anyChecked = false;
+                                    for (var g2 = 0; g2 < visibleRadios.length; g2++) {
+                                        if (visibleRadios[g2].checked) { anyChecked = true; break; }
+                                    }
+                                    if (!anyChecked) {
+                                        var stdRadios = [];
+                                        for (var g3 = 0; g3 < visibleRadios.length; g3++) {
+                                            var cand = visibleRadios[g3];
+                                            var candVal = String(cand.value || '').trim();
+                                            var candLbl = ((cand.closest('label') || cand.parentElement || cand).innerText || '').toLowerCase();
+                                            if (candVal !== '-1' && candLbl.indexOf('custom') === -1 && candLbl.indexOf('কাস্টম') === -1) {
+                                                stdRadios.push(cand);
+                                            }
+                                        }
+                                        var pool = stdRadios.length > 0 ? stdRadios : visibleRadios;
+                                        var pick = pool[Math.floor(Math.random() * pool.length)];
+                                        var clickTarget = pick.closest('label') || pick;
+                                        pick.checked = true;
+                                        pick.dispatchEvent(new Event('input', { bubbles: true }));
+                                        pick.dispatchEvent(new Event('change', { bubbles: true }));
+                                        try { triggerClick(clickTarget); } catch(e){}
+                                    }
+                                    genderSelected = true;
+                                } else {
+                                    var genderSelect = document.querySelector('select[name="sex"], select[name*="gender" i]');
+                                    if (isVisible(genderSelect) && genderSelect.options.length > 1) {
+                                        var curVal = String(genderSelect.value || '').trim();
+                                        if (!curVal || curVal === '0' || curVal === '-1') {
+                                            var validIdx = [];
+                                            for (var si = 0; si < genderSelect.options.length; si++) {
+                                                var ov = String(genderSelect.options[si].value || '').trim();
+                                                var ot = (genderSelect.options[si].text || '').toLowerCase();
+                                                if (ov && ov !== '0' && ov !== '-1' && ot.indexOf('custom') === -1 && ot.indexOf('select') === -1) {
+                                                    validIdx.push(si);
+                                                }
+                                            }
+                                            if (validIdx.length > 0) {
+                                                genderSelect.selectedIndex = validIdx[Math.floor(Math.random() * validIdx.length)];
+                                                genderSelect.dispatchEvent(new Event('input', { bubbles: true }));
+                                                genderSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                                            }
+                                        }
+                                        genderSelected = !!(genderSelect.value && genderSelect.value !== '0');
+                                    } else {
+                                        var roleRadios = document.querySelectorAll('[role="radio"]');
+                                        var validRoleRadios = [];
+                                        var roleChecked = false;
+                                        for (var rr = 0; rr < roleRadios.length; rr++) {
+                                            var rel = roleRadios[rr];
+                                            if (!isVisible(rel)) continue;
+                                            var rtxt = (rel.innerText || rel.textContent || rel.getAttribute('aria-label') || '').trim().toLowerCase();
+                                            if (rtxt.indexOf('female') !== -1 || rtxt.indexOf('male') !== -1 || rtxt.indexOf('মহিলা') !== -1 || rtxt.indexOf('নারী') !== -1 || rtxt.indexOf('পুরুষ') !== -1) {
+                                                validRoleRadios.push(rel);
+                                                if (rel.getAttribute('aria-checked') === 'true') {
+                                                    roleChecked = true;
+                                                }
+                                            }
+                                        }
+                                        if (validRoleRadios.length > 0) {
+                                            if (!roleChecked) {
+                                                var rolePick = validRoleRadios[Math.floor(Math.random() * validRoleRadios.length)];
+                                                triggerClick(rolePick);
+                                            }
+                                            genderSelected = true;
+                                        }
+                                    }
+                                }
+
+                                if (genderSelected) {
+                                    if (!window._rchubGenderSubmitted) {
+                                        genderReadyToAdvance = true;
+                                    }
+                                } else {
+                                    window._rchubGenderSubmitted = false;
+                                }
+
+                                // 5. Password Step (auto-fill configured password when visible & advance/Sign Up)
+                                var hasPassOnScreen = false;
+                                var passReadyToAdvance = false;
+                                var passInput = findVisibleInput('input[type="password"], input[name="reg_passwd__"], input[autocomplete="new-password"], input[name*="passwd" i], input[name*="pass" i], input[id*="pass" i], input[placeholder*="password" i], input[placeholder*="পাসওয়ার্ড"], input[placeholder*="পাসওয়ার্ড"], input[aria-label*="password" i], input[aria-label*="পাসওয়ার্ড"], input[aria-label*="পাসওয়ার্ড"]');
+                                if (passInput) {
+                                    hasPassOnScreen = true;
+                                    if (window._rchubPassword) {
+                                        if (passInput.value !== window._rchubPassword) {
+                                            setInputVal(passInput, window._rchubPassword);
+                                        }
+                                        if (passInput.value === window._rchubPassword && window._rchubPassSubmittedFor !== window._rchubPassword) {
+                                            passReadyToAdvance = true;
+                                        }
+                                    }
+                                }
+
+                                // 6. Final Sign Up confirmation screen after Password step (if Facebook shows Terms/Sign Up screen)
+                                var finalSignUpReady = false;
+                                if (!hasPhoneOnScreen && !hasPassOnScreen && window._rchubPassSubmittedFor && !window._rchubSignUpClicked) {
+                                    if (findSignUpButton()) {
+                                        finalSignUpReady = true;
+                                    }
+                                }
+
+                                // Advance automatically on Name, 18+ Age/Birthday, Phone, Gender, Password, or Final Sign Up step
+                                var stepReady = nameReadyToAdvance || bdayReadyToAdvance || phoneReadyToAdvance || genderReadyToAdvance || passReadyToAdvance || finalSignUpReady;
+                                if (stepReady && (!hasPhoneOnScreen || phoneReadyToAdvance) && (!hasPassOnScreen || passReadyToAdvance)) {
+                                    var btn = finalSignUpReady ? findSignUpButton() : findNextButton();
+                                    if (btn) {
+                                        if (phoneReadyToAdvance) {
+                                            window._rchubPhoneSubmittedFor = window._rchubAllocatedPhone;
+                                        }
+                                        if (genderReadyToAdvance) {
+                                            window._rchubGenderSubmitted = true;
+                                        }
+                                        if (passReadyToAdvance) {
+                                            window._rchubPassSubmittedFor = window._rchubPassword;
+                                        }
+                                        if (finalSignUpReady) {
+                                            window._rchubSignUpClicked = true;
+                                        }
+                                        lastActionTime = now;
+                                        setTimeout(function() { triggerClick(btn); }, 400);
+                                        return;
+                                    }
+                                }
+                            }
+
+                            // Run periodically to catch dynamic SPA step transitions
+                            setInterval(runAutoSteps, 800);
+                        })();
+                    """.trimIndent()
+                    view?.evaluateJavascript(js, null)
+                }
+            }
+        }
+
+        loadUrl(initialUrl)
+    }
+}
+
+fun handleWebViewCommand(
+    cmd: WebViewCommand,
+    webViewPool: MutableMap<Int, WebView>,
+    clipboard: ClipboardManager,
+    onCopyMessage: (String) -> Unit
+) {
+    when (cmd) {
+        is WebViewCommand.GoBack -> {
+            webViewPool[cmd.tabId]?.let { if (it.canGoBack()) it.goBack() }
+        }
+        is WebViewCommand.GoForward -> {
+            webViewPool[cmd.tabId]?.let { if (it.canGoForward()) it.goForward() }
+        }
+        is WebViewCommand.Reload -> {
+            webViewPool[cmd.tabId]?.reload()
+        }
+        is WebViewCommand.LoadUrl -> {
+            webViewPool[cmd.tabId]?.loadUrl(cmd.url)
+        }
+        is WebViewCommand.ClearCookiesAndReload -> {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            webViewPool[cmd.tabId]?.apply {
+                clearCache(true)
+                clearHistory()
+                loadUrl(cmd.url)
+            }
+        }
+        is WebViewCommand.DestroyTab -> {
+            webViewPool.remove(cmd.tabId)?.apply {
+                (parent as? ViewGroup)?.removeView(this)
+                stopLoading()
+                destroy()
+            }
+        }
+        is WebViewCommand.FillPassword -> {
+            val escaped = JSONObject.quote(cmd.password)
+            val js = """
+                (function() {
+                    var val = $escaped;
+                    window._rchubPassword = val;
+                    window._rchubPassSubmittedFor = null;
+                    window._rchubSignUpClicked = false;
+                    var candidates = document.querySelectorAll('input[type="password"], input[name="reg_passwd__"], input[autocomplete="new-password"], input[name*="passwd" i], input[name*="pass" i], input[id*="pass" i], input[placeholder*="password" i], input[placeholder*="পাসওয়ার্ড"], input[placeholder*="পাসওয়ার্ড"], input[aria-label*="password" i], input[aria-label*="পাসওয়ার্ড"], input[aria-label*="পাসওয়ার্ড"]');
+                    var target = null;
+                    for (var i = 0; i < candidates.length; i++) {
+                        var el = candidates[i];
+                        if (el.offsetParent !== null || el.getClientRects().length > 0) {
+                            target = el;
+                            break;
+                        }
+                    }
+                    if (!target && document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
+                        target = document.activeElement;
+                    }
+                    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') && val) {
+                        var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                        setter.call(target, val);
+                        target.dispatchEvent(new Event('input', { bubbles: true }));
+                        target.dispatchEvent(new Event('change', { bubbles: true }));
+                        return true;
+                    }
+                    return false;
+                })();
+            """.trimIndent()
+            webViewPool[cmd.tabId]?.evaluateJavascript(js, null)
+            if (cmd.copyToClipboard) {
+                clipboard.setText(AnnotatedString(cmd.password))
+                onCopyMessage("Password copied & filled")
+            }
+        }
+        is WebViewCommand.FillPhone -> {
+            val escaped = JSONObject.quote(cmd.phone)
+            val js = """
+                (function() {
+                    var val = $escaped;
+                    window._rchubAllocatedPhone = val;
+                    window._rchubPhoneSubmittedFor = null;
+                    var target = document.querySelector('input[type="tel"], input[name="reg_email__"], input[name="reg_email"], input[name*="contact"], input[name*="phone"], input[id="contact_point"], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[placeholder*="নম্বর" i], input[aria-label*="mobile" i], input[aria-label*="phone" i], input[aria-label*="নম্বর" i]');
+                    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+                        var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                        setter.call(target, val);
+                        target.dispatchEvent(new Event('input', { bubbles: true }));
+                        target.dispatchEvent(new Event('change', { bubbles: true }));
+                        return true;
+                    }
+                    return false;
+                })();
+            """.trimIndent()
+            webViewPool[cmd.tabId]?.evaluateJavascript(js, null)
+            if (cmd.copyToClipboard) {
+                clipboard.setText(AnnotatedString(cmd.phone))
+                onCopyMessage("Number copied & filled")
+            }
+        }
+    }
+}

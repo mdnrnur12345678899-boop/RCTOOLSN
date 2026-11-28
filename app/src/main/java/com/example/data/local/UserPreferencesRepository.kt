@@ -1,0 +1,66 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "rchub_prefs")
+
+data class UserPrefs(
+    val apiKey: String = DEFAULT_API_KEY,
+    val baseUrl: String = DEFAULT_BASE_URL,
+    val webCount: Int = 1,
+    val inputRange: String = "",
+    val inputPassword: String = "",
+    val autoRequestNumber: Boolean = true
+) {
+    companion object {
+        const val DEFAULT_BASE_URL = "https://sidbuyermukter-rc-iasin.4h4.zero-bot.org/api/v1"
+        const val DEFAULT_API_KEY = "RCHUBKEY8248213"
+        const val TARGET_FACEBOOK_URL = "https://limited.facebook.com/reg/"
+    }
+}
+
+class UserPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val WEB_COUNT = intPreferencesKey("web_count")
+        val INPUT_RANGE = stringPreferencesKey("input_range")
+        val INPUT_PASSWORD = stringPreferencesKey("input_password")
+        val AUTO_REQUEST_NUMBER = booleanPreferencesKey("auto_request_number")
+    }
+
+    val userPrefsFlow: Flow<UserPrefs> = context.dataStore.data.map { prefs ->
+        UserPrefs(
+            apiKey = UserPrefs.DEFAULT_API_KEY,
+            baseUrl = UserPrefs.DEFAULT_BASE_URL,
+            webCount = (prefs[Keys.WEB_COUNT] ?: 1).coerceIn(1, 5),
+            inputRange = prefs[Keys.INPUT_RANGE] ?: "",
+            inputPassword = prefs[Keys.INPUT_PASSWORD] ?: "",
+            autoRequestNumber = prefs[Keys.AUTO_REQUEST_NUMBER] ?: true
+        )
+    }
+
+    suspend fun saveWebCount(count: Int) {
+        context.dataStore.edit { it[Keys.WEB_COUNT] = count.coerceIn(1, 5) }
+    }
+
+    suspend fun saveInputRange(range: String) {
+        context.dataStore.edit { it[Keys.INPUT_RANGE] = range.trim() }
+    }
+
+    suspend fun saveInputPassword(password: String) {
+        context.dataStore.edit { it[Keys.INPUT_PASSWORD] = password }
+    }
+
+    suspend fun saveAutoRequestNumber(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_REQUEST_NUMBER] = enabled }
+    }
+}

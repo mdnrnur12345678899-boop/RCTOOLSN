@@ -1,0 +1,87 @@
+package com.example.ui.state
+
+import com.example.data.local.UserPrefs
+import com.example.data.model.ApiHealthInfo
+import com.example.data.model.BalanceData
+import com.example.data.model.LiveFeedItem
+import com.example.data.model.LiveServiceInfo
+import com.example.data.model.NumberRequestData
+import com.example.data.model.OtpData
+import com.example.data.model.OtpHistoryItem
+import com.example.data.model.RangeInfo
+
+enum class AppDestination {
+    HOME,
+    WEB,
+    RANGES,
+    OTP_API
+}
+
+enum class RangesSubTab {
+    LIVE_FB,
+    ALL_RANGES,
+    SERVICES,
+    LIVE_FEED
+}
+
+data class WebTabSession(
+    val tabId: Int,
+    val label: String,
+    val url: String = UserPrefs.TARGET_FACEBOOK_URL,
+    val pageTitle: String = "limited.facebook.com",
+    val progress: Int = 0,
+    val isLoadingPage: Boolean = false,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val allocatedNumber: NumberRequestData? = null,
+    val isRequestingNumber: Boolean = false,
+    val isPollingOtp: Boolean = false,
+    val pollElapsedSeconds: Int = 0,
+    val receivedOtp: OtpData? = null,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null
+)
+
+data class MainUiState(
+    val currentDestination: AppDestination = AppDestination.HOME,
+    // Config & Inputs
+    val apiKey: String = "",
+    val baseUrl: String = UserPrefs.DEFAULT_BASE_URL,
+    val webCountText: String = "1",
+    val inputRange: String = "",
+    val inputPassword: String = "",
+    val autoRequestNumber: Boolean = true,
+    // API Health & Balance
+    val apiHealth: ApiHealthInfo? = null,
+    val isCheckingHealth: Boolean = false,
+    val healthError: String? = null,
+    val balance: BalanceData? = null,
+    val isLoadingBalance: Boolean = false,
+    val balanceError: String? = null,
+    // Web Workspace (1..5 tabs)
+    val webTabs: List<WebTabSession> = emptyList(),
+    val activeTabId: Int? = null,
+    // Ranges & Feed
+    val selectedRangesTab: RangesSubTab = RangesSubTab.LIVE_FB,
+    val liveRanges: List<RangeInfo> = emptyList(),
+    val allRanges: List<RangeInfo> = emptyList(),
+    val liveServices: List<LiveServiceInfo> = emptyList(),
+    val liveFeed: List<LiveFeedItem> = emptyList(),
+    val isLoadingRanges: Boolean = false,
+    val rangesError: String? = null,
+    // OTP History
+    val otpHistory: List<OtpHistoryItem> = emptyList(),
+    val isLoadingHistory: Boolean = false,
+    val historyError: String? = null,
+    // Global transient snackbar message
+    val snackbarMessage: String? = null
+) {
+    val parsedWebCount: Int
+        get() = webCountText.toIntOrNull()?.coerceIn(1, 5) ?: 1
+
+    val activeTab: WebTabSession?
+        get() = webTabs.firstOrNull { it.tabId == activeTabId } ?: webTabs.firstOrNull()
+
+    val receivedOtpCountInTabs: Int
+        get() = webTabs.count { it.receivedOtp != null }
+}
