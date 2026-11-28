@@ -74,6 +74,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.security.TamperGuard
+import com.example.service.BackgroundWorkspaceService
 import com.example.ui.components.HiddenWebViewHost
 import com.example.ui.components.HiddenLiveCheckHost
 import com.example.ui.components.handleWebViewCommand
@@ -166,6 +167,24 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
         latestUiState.webTabs.firstOrNull { it.tabId == id }
     }
     val getLivePassword: () -> String = { latestUiState.inputPassword }
+
+    LaunchedEffect(uiState.webTabs, uiState.isLiveChecking) {
+        val hasActiveWork = uiState.webTabs.any {
+            it.accountOutcome == com.example.ui.state.WebAccountOutcome.IN_PROGRESS || it.isPollingOtp
+        } || uiState.isLiveChecking
+
+        if (hasActiveWork) {
+            val count = uiState.webTabs.count { it.accountOutcome == com.example.ui.state.WebAccountOutcome.IN_PROGRESS }
+            val status = when {
+                count > 0 -> "Creating accounts: $count tab(s) active..."
+                uiState.isLiveChecking -> "Checking Live UID in background..."
+                else -> "Running automation in background (minimized)..."
+            }
+            BackgroundWorkspaceService.start(context, status)
+        } else if (uiState.webTabs.isEmpty() && !uiState.isLiveChecking) {
+            BackgroundWorkspaceService.stop(context)
+        }
+    }
 
     LaunchedEffect(uiState.webTabs) {
         val activeIds = uiState.webTabs.map { it.tabId }.toSet()
