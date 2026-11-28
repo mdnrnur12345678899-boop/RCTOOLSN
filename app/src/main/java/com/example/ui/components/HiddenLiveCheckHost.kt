@@ -125,6 +125,7 @@ fun HiddenLiveCheckHost(
                                         }
                                         el.dispatchEvent(new Event('input', { bubbles: true }));
                                         el.dispatchEvent(new Event('change', { bubbles: true }));
+                                        el.dispatchEvent(new Event('keyup', { bubbles: true }));
                                         el.dispatchEvent(new Event('blur', { bubbles: true }));
                                     }
 
@@ -140,6 +141,8 @@ fun HiddenLiveCheckHost(
                                     }
 
                                     function findInputTextarea() {
+                                        var el = document.querySelector('textarea#list_uid, textarea#uids, textarea[name*="uid" i], textarea[placeholder*="uid" i], textarea[placeholder*="clone" i]');
+                                        if (el) return el;
                                         var areas = document.querySelectorAll('textarea');
                                         if (areas.length > 0) return areas[0];
                                         return document.querySelector('input[type="text"], input[type="search"]');
@@ -172,13 +175,13 @@ fun HiddenLiveCheckHost(
                                         if (outputAreas.length >= 2) dieText = outputAreas[1].value || outputAreas[1].innerText || '';
 
                                         if (!liveText || !dieText) {
-                                            var pres = document.querySelectorAll('pre, div');
+                                            var pres = document.querySelectorAll('pre, div, span');
                                             for (var p = 0; p < pres.length; p++) {
                                                 var ptxt = pres[p].innerText || '';
-                                                if (ptxt.length > 3 && !liveText && (pres[p].id.includes('live') || pres[p].className.includes('live'))) {
+                                                if (ptxt.length > 3 && !liveText && (pres[p].id.toLowerCase().includes('live') || pres[p].className.toLowerCase().includes('live'))) {
                                                     liveText = ptxt;
                                                 }
-                                                if (ptxt.length > 3 && !dieText && (pres[p].id.includes('die') || pres[p].className.includes('die'))) {
+                                                if (ptxt.length > 3 && !dieText && (pres[p].id.toLowerCase().includes('die') || pres[p].className.toLowerCase().includes('die'))) {
                                                     dieText = ptxt;
                                                 }
                                             }
@@ -205,9 +208,13 @@ fun HiddenLiveCheckHost(
                                     var timer = setInterval(function() {
                                         attempts++;
                                         var inp = findInputTextarea();
-                                        if (inp && window._rchubTargetUidText && !window._rchubFilled) {
-                                            setInputValue(inp, window._rchubTargetUidText);
-                                            window._rchubFilled = true;
+                                        if (inp && window._rchubTargetUidText) {
+                                            if ((inp.value || '').trim() !== window._rchubTargetUidText.trim()) {
+                                                setInputValue(inp, window._rchubTargetUidText);
+                                            }
+                                            if ((inp.value || '').trim() === window._rchubTargetUidText.trim()) {
+                                                window._rchubFilled = true;
+                                            }
                                         }
 
                                         if (window._rchubFilled && !window._rchubClicked) {
@@ -222,7 +229,7 @@ fun HiddenLiveCheckHost(
                                         var liveUids = extractUids(res.liveText);
                                         var dieUids = extractUids(res.dieText);
 
-                                        if (liveUids.length > 0 || dieUids.length > 0 || attempts > 18) {
+                                        if (liveUids.length > 0 || dieUids.length > 0 || attempts > 20) {
                                             if (window.RchubLiveBridge) {
                                                 window.RchubLiveBridge.reportResults(
                                                     JSON.stringify(liveUids),
@@ -230,11 +237,11 @@ fun HiddenLiveCheckHost(
                                                     "LIVE: " + liveUids.length + "  •  DIE: " + dieUids.length
                                                 );
                                             }
-                                            if (liveUids.length > 0 || dieUids.length > 0 || attempts > 25) {
+                                            if (liveUids.length > 0 || dieUids.length > 0 || attempts > 30) {
                                                 clearInterval(timer);
                                             }
                                         }
-                                    }, 600);
+                                    }, 400);
                                 })();
                             """.trimIndent()
                             view?.evaluateJavascript(js, null)
