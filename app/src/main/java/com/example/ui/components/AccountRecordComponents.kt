@@ -251,6 +251,71 @@ fun CreatedAccountCard(
                 onRetry = onRetryOtp
             )
 
+            // Live Status Banner right above Save / Live Check buttons
+            if (record.liveStatus != LiveCheckStatus.UNCHECKED) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = when (record.liveStatus) {
+                        LiveCheckStatus.LIVE -> Color(0xFF10B981).copy(alpha = 0.16f)
+                        LiveCheckStatus.DIE -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                        LiveCheckStatus.CHECKING -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        when (record.liveStatus) {
+                            LiveCheckStatus.LIVE -> Color(0xFF10B981)
+                            LiveCheckStatus.DIE -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when (record.liveStatus) {
+                            LiveCheckStatus.LIVE -> {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = "LIVE", tint = Color(0xFF10B981), modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Status : LIVE (Active)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF10B981),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            LiveCheckStatus.DIE -> {
+                                Icon(Icons.Filled.Cancel, contentDescription = "DIE", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Status : DIE (Dead / CP)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            LiveCheckStatus.CHECKING -> {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = "Status : Checking live status...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+
             // Action row at bottom: Save + Live Check
             Row(
                 modifier = Modifier
@@ -344,7 +409,9 @@ fun LiveStatusBadge(liveStatus: LiveCheckStatus) {
                         text = "Checking",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -370,7 +437,9 @@ fun LiveStatusBadge(liveStatus: LiveCheckStatus) {
                         text = "LIVE",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF10B981)
+                        color = Color(0xFF10B981),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -396,7 +465,9 @@ fun LiveStatusBadge(liveStatus: LiveCheckStatus) {
                         text = "DIE",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.error
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

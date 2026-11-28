@@ -113,13 +113,19 @@ fun HiddenLiveCheckHost(
                                     if (window._rchubCheckedRunning) return;
                                     window._rchubCheckedRunning = true;
 
-                                    function setTextareaValue(el, val) {
+                                    function setInputValue(el, val) {
                                         if (!el) return;
-                                        var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-                                        if (setter) setter.call(el, val);
-                                        else el.value = val;
+                                        el.focus();
+                                        var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set ||
+                                                     Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+                                        if (setter) {
+                                            setter.call(el, val);
+                                        } else {
+                                            el.value = val;
+                                        }
                                         el.dispatchEvent(new Event('input', { bubbles: true }));
                                         el.dispatchEvent(new Event('change', { bubbles: true }));
+                                        el.dispatchEvent(new Event('blur', { bubbles: true }));
                                     }
 
                                     function triggerClick(el) {
@@ -134,10 +140,9 @@ fun HiddenLiveCheckHost(
                                     }
 
                                     function findInputTextarea() {
-                                        var direct = document.querySelector('textarea#list_uid, textarea#uids, textarea[name*="uid" i], textarea[placeholder*="uid" i]');
-                                        if (direct) return direct;
                                         var areas = document.querySelectorAll('textarea');
-                                        return areas.length > 0 ? areas[0] : null;
+                                        if (areas.length > 0) return areas[0];
+                                        return document.querySelector('input[type="text"], input[type="search"]');
                                     }
 
                                     function findCheckLiveButton() {
@@ -145,28 +150,41 @@ fun HiddenLiveCheckHost(
                                         for (var i = 0; i < els.length; i++) {
                                             var el = els[i];
                                             var txt = (el.innerText || el.textContent || el.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                                            if (txt === 'check live' || txt.indexOf('check live') !== -1) {
+                                            if (txt === 'check live' || txt.includes('check live') || txt.includes('check')) {
                                                 return el;
                                             }
                                         }
-                                        return null;
+                                        return document.querySelector('button[type="submit"], input[type="submit"], .btn-success, .btn-primary');
                                     }
 
                                     function findOutputBoxes() {
                                         var inputEl = findInputTextarea();
-                                        var areas = [];
-                                        var allAreas = document.querySelectorAll('textarea');
-                                        for (var i = 0; i < allAreas.length; i++) {
-                                            if (allAreas[i] !== inputEl) areas.push(allAreas[i]);
+                                        var areas = document.querySelectorAll('textarea');
+                                        var outputAreas = [];
+                                        for (var i = 0; i < areas.length; i++) {
+                                            if (areas[i] !== inputEl) {
+                                                outputAreas.push(areas[i]);
+                                            }
                                         }
-                                        var liveBox = document.querySelector('textarea#live, textarea#list_live, textarea#live_uid, textarea[id*="live" i], textarea[name*="live" i]');
-                                        var dieBox = document.querySelector('textarea#die, textarea#list_die, textarea#die_uid, textarea[id*="die" i], textarea[name*="die" i]');
-                                        if (!liveBox && areas.length >= 1) liveBox = areas[0];
-                                        if (!dieBox && areas.length >= 2) dieBox = areas[1];
-                                        return {
-                                            liveText: liveBox ? (liveBox.value || liveBox.innerText || '') : '',
-                                            dieText: dieBox ? (dieBox.value || dieBox.innerText || '') : ''
-                                        };
+                                        var liveText = '';
+                                        var dieText = '';
+                                        if (outputAreas.length >= 1) liveText = outputAreas[0].value || outputAreas[0].innerText || '';
+                                        if (outputAreas.length >= 2) dieText = outputAreas[1].value || outputAreas[1].innerText || '';
+
+                                        if (!liveText || !dieText) {
+                                            var pres = document.querySelectorAll('pre, div');
+                                            for (var p = 0; p < pres.length; p++) {
+                                                var ptxt = pres[p].innerText || '';
+                                                if (ptxt.length > 3 && !liveText && (pres[p].id.includes('live') || pres[p].className.includes('live'))) {
+                                                    liveText = ptxt;
+                                                }
+                                                if (ptxt.length > 3 && !dieText && (pres[p].id.includes('die') || pres[p].className.includes('die'))) {
+                                                    dieText = ptxt;
+                                                }
+                                            }
+                                        }
+
+                                        return { liveText: liveText, dieText: dieText };
                                     }
 
                                     function extractUids(txt) {
@@ -188,7 +206,7 @@ fun HiddenLiveCheckHost(
                                         attempts++;
                                         var inp = findInputTextarea();
                                         if (inp && window._rchubTargetUidText && !window._rchubFilled) {
-                                            setTextareaValue(inp, window._rchubTargetUidText);
+                                            setInputValue(inp, window._rchubTargetUidText);
                                             window._rchubFilled = true;
                                         }
 
@@ -196,7 +214,7 @@ fun HiddenLiveCheckHost(
                                             var btn = findCheckLiveButton();
                                             if (btn) {
                                                 window._rchubClicked = true;
-                                                setTimeout(function() { triggerClick(btn); }, 200);
+                                                setTimeout(function() { triggerClick(btn); }, 300);
                                             }
                                         }
 
@@ -204,7 +222,7 @@ fun HiddenLiveCheckHost(
                                         var liveUids = extractUids(res.liveText);
                                         var dieUids = extractUids(res.dieText);
 
-                                        if (liveUids.length > 0 || dieUids.length > 0 || attempts > 16) {
+                                        if (liveUids.length > 0 || dieUids.length > 0 || attempts > 18) {
                                             if (window.RchubLiveBridge) {
                                                 window.RchubLiveBridge.reportResults(
                                                     JSON.stringify(liveUids),
@@ -212,11 +230,11 @@ fun HiddenLiveCheckHost(
                                                     "LIVE: " + liveUids.length + "  •  DIE: " + dieUids.length
                                                 );
                                             }
-                                            if (liveUids.length > 0 || dieUids.length > 0 || attempts > 20) {
+                                            if (liveUids.length > 0 || dieUids.length > 0 || attempts > 25) {
                                                 clearInterval(timer);
                                             }
                                         }
-                                    }, 500);
+                                    }, 600);
                                 })();
                             """.trimIndent()
                             view?.evaluateJavascript(js, null)
