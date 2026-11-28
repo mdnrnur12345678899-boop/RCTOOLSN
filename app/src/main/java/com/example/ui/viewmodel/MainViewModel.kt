@@ -258,7 +258,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 webTabs = newTabs,
                 activeTabId = newTabs.firstOrNull()?.tabId,
                 createdAccounts = emptyList(),
-                showWebViews = false,
                 currentDestination = AppDestination.HOME,
                 snackbarMessage = null,
                 setupErrorMessage = null

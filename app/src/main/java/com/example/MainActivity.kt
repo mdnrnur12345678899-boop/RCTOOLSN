@@ -162,10 +162,17 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
     }
     val getLivePassword: () -> String = { latestUiState.inputPassword }
 
+    val visibleHomeTabId = if (uiState.currentDestination == AppDestination.HOME && uiState.showWebViews) {
+        uiState.activeTab?.tabId
+    } else null
+    val hiddenBackgroundTabs = remember(uiState.webTabs, visibleHomeTabId) {
+        uiState.webTabs.filter { it.tabId != visibleHomeTabId }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        if (uiState.currentDestination != AppDestination.WEB && uiState.webTabs.isNotEmpty()) {
+        if (uiState.currentDestination != AppDestination.WEB && hiddenBackgroundTabs.isNotEmpty()) {
             HiddenWebViewHost(
-                webTabs = uiState.webTabs,
+                webTabs = hiddenBackgroundTabs,
                 getLiveTabSession = getLiveTabSession,
                 getLivePassword = getLivePassword,
                 webViewPool = webViewPool,
@@ -250,6 +257,9 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                         AppDestination.HOME -> {
                             HomeScreen(
                                 uiState = uiState,
+                                webViewPool = webViewPool,
+                                getLiveTabSession = getLiveTabSession,
+                                getLivePassword = getLivePassword,
                                 onWebCountTextChanged = viewModel::updateWebCountText,
                                 onWebCountSelected = viewModel::setWebCount,
                                 onRangeChanged = viewModel::updateInputRange,
@@ -263,6 +273,16 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                                 onClearCreatedAccounts = viewModel::clearCreatedAccounts,
                                 onRetryOtp = viewModel::retryOtpForCreatedAccount,
                                 onCloseTab = viewModel::closeWebTab,
+                                onSelectWebTab = viewModel::selectWebTab,
+                                onSetShowWebViews = viewModel::setShowWebViews,
+                                onUpdateTabWebState = viewModel::updateTabWebState,
+                                onAccountCreated = viewModel::onWebAccountCreated,
+                                onAccountFailed = viewModel::onWebAccountFailed,
+                                onInvalidNumber = viewModel::onWebInvalidNumber,
+                                onStepStatus = viewModel::onWebStepStatus,
+                                onIdentifySearchSubmitted = viewModel::onWebIdentifySearchSubmitted,
+                                onIdentifyFreshNumber = viewModel::onWebIdentifyFreshNumber,
+                                onIdentifyAccountFound = viewModel::onWebIdentifyAccountFound,
                                 onCopyMessage = viewModel::showSnackbar
                             )
                         }

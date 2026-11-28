@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Pin
@@ -73,6 +77,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -84,7 +89,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
+import com.example.ui.components.createConfiguredWebView
 import com.example.ui.state.CreatedAccountRecord
 import com.example.ui.state.MainUiState
 import com.example.ui.state.WebAccountOutcome
@@ -95,6 +102,9 @@ import java.util.Locale
 @Composable
 fun HomeScreen(
     uiState: MainUiState,
+    webViewPool: MutableMap<Int, WebView>,
+    getLiveTabSession: (Int) -> WebTabSession?,
+    getLivePassword: () -> String,
     onWebCountTextChanged: (String) -> Unit,
     onWebCountSelected: (Int) -> Unit,
     onRangeChanged: (String) -> Unit,
@@ -108,6 +118,24 @@ fun HomeScreen(
     onClearCreatedAccounts: () -> Unit,
     onRetryOtp: (String) -> Unit,
     onCloseTab: (Int) -> Unit,
+    onSelectWebTab: (Int) -> Unit,
+    onSetShowWebViews: (Boolean) -> Unit,
+    onUpdateTabWebState: (
+        tabId: Int,
+        url: String?,
+        title: String?,
+        progress: Int?,
+        isLoading: Boolean?,
+        canGoBack: Boolean?,
+        canGoForward: Boolean?
+    ) -> Unit,
+    onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
+    onAccountFailed: (tabId: Int, reason: String) -> Unit,
+    onInvalidNumber: (tabId: Int, reason: String) -> Unit,
+    onStepStatus: (tabId: Int, status: String) -> Unit,
+    onIdentifySearchSubmitted: (tabId: Int) -> Unit,
+    onIdentifyFreshNumber: (tabId: Int) -> Unit,
+    onIdentifyAccountFound: (tabId: Int) -> Unit,
     onCopyMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -119,13 +147,14 @@ fun HomeScreen(
         it.accountOutcome != WebAccountOutcome.SUCCESS
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 84.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
         // 1. Compact Hero Balance & Connection Header
         item {
@@ -625,6 +654,265 @@ fun HomeScreen(
                     )
                 }
             }
+
+            // 5. Visible WebView Preview (when View is toggled ON)
+            if (uiState.showWebViews && uiState.webTabs.isNotEmpty()) {
+                item {
+                    VisibleWebPreviewSection(
+                        tabs = uiState.webTabs,
+                        activeTab = uiState.activeTab ?: uiState.webTabs.first(),
+                        getLiveTabSession = getLiveTabSession,
+                        getLivePassword = getLivePassword,
+                        webViewPool = webViewPool,
+                        onSelectTab = onSelectWebTab,
+                        onUpdateTabWebState = onUpdateTabWebState,
+                        onAccountCreated = onAccountCreated,
+                        onAccountFailed = onAccountFailed,
+                        onInvalidNumber = onInvalidNumber,
+                        onStepStatus = onStepStatus,
+                        onIdentifySearchSubmitted = onIdentifySearchSubmitted,
+                        onIdentifyFreshNumber = onIdentifyFreshNumber,
+                        onIdentifyAccountFound = onIdentifyAccountFound
+                    )
+                }
+            }
+        }
+
+        // Bottom-right View | Hide floating toggle
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 6.dp,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 14.dp, bottom = 14.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Surface(
+                    color = if (uiState.showWebViews) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onSetShowWebViews(true) }
+                        .testTag("view_webs_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Visibility,
+                            contentDescription = "View WebView",
+                            tint = if (uiState.showWebViews) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "View",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.showWebViews) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Surface(
+                    color = if (!uiState.showWebViews) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { onSetShowWebViews(false) }
+                        .testTag("hide_webs_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VisibilityOff,
+                            contentDescription = "Hide WebView",
+                            tint = if (!uiState.showWebViews) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Hide",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (!uiState.showWebViews) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VisibleWebPreviewSection(
+    tabs: List<WebTabSession>,
+    activeTab: WebTabSession,
+    getLiveTabSession: (Int) -> WebTabSession?,
+    getLivePassword: () -> String,
+    webViewPool: MutableMap<Int, WebView>,
+    onSelectTab: (Int) -> Unit,
+    onUpdateTabWebState: (
+        tabId: Int,
+        url: String?,
+        title: String?,
+        progress: Int?,
+        isLoading: Boolean?,
+        canGoBack: Boolean?,
+        canGoForward: Boolean?
+    ) -> Unit,
+    onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
+    onAccountFailed: (tabId: Int, reason: String) -> Unit,
+    onInvalidNumber: (tabId: Int, reason: String) -> Unit,
+    onStepStatus: (tabId: Int, status: String) -> Unit,
+    onIdentifySearchSubmitted: (tabId: Int) -> Unit,
+    onIdentifyFreshNumber: (tabId: Int) -> Unit,
+    onIdentifyAccountFound: (tabId: Int) -> Unit
+) {
+    val context = LocalContext.current
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 720.dp)
+            .testTag("visible_web_preview_card"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Tab strip + stage pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(tabs, key = { it.tabId }) { tab ->
+                        val selected = tab.tabId == activeTab.tabId
+                        Surface(
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectTab(tab.tabId) }
+                        ) {
+                            Text(
+                                text = tab.label,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Language,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (activeTab.isIdentifyStage) "Identify" else "Reg",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(430.dp)
+                    .background(Color.White)
+            ) {
+                androidx.compose.runtime.key(activeTab.tabId) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            FrameLayout(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        update = { container ->
+                            val webView = webViewPool.getOrPut(activeTab.tabId) {
+                                createConfiguredWebView(
+                                    context = context,
+                                    tabId = activeTab.tabId,
+                                    initialUrl = activeTab.url,
+                                    getAllocatedPhone = {
+                                        getLiveTabSession(activeTab.tabId)?.allocatedNumber?.let {
+                                            it.fullNumber.ifBlank { "+${it.noPlusNumber}" }
+                                        }
+                                    },
+                                    getPassword = getLivePassword,
+                                    isIdentifyStage = { getLiveTabSession(activeTab.tabId)?.isIdentifyStage == true },
+                                    isIdentifySearchSubmitted = { getLiveTabSession(activeTab.tabId)?.isIdentifySearchSubmitted == true },
+                                    onAccountCreated = onAccountCreated,
+                                    onAccountFailed = onAccountFailed,
+                                    onInvalidNumber = onInvalidNumber,
+                                    onStepStatus = onStepStatus,
+                                    onIdentifySearchSubmitted = onIdentifySearchSubmitted,
+                                    onIdentifyFreshNumber = onIdentifyFreshNumber,
+                                    onIdentifyAccountFound = onIdentifyAccountFound,
+                                    onUpdateState = onUpdateTabWebState
+                                )
+                            }
+                            if (container.childCount != 1 || container.getChildAt(0) !== webView) {
+                                (webView.parent as? ViewGroup)?.removeView(webView)
+                                container.removeAllViews()
+                                container.addView(
+                                    webView,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 
