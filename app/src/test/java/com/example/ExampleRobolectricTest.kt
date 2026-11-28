@@ -53,5 +53,7 @@ class ExampleRobolectricTest {
     val tab = com.example.ui.state.WebTabSession(tabId = 1, label = "#1")
     assertEquals(true, tab.isIdentifyStage)
     assertEquals(com.example.data.local.UserPrefs.TARGET_IDENTIFY_URL, tab.url)
+    assertEquals(true, defaultPrefs.checkNumberBeforeCreate)
+    assertEquals(true, com.example.ui.state.MainUiState().checkNumberBeforeCreate)
   }
 }

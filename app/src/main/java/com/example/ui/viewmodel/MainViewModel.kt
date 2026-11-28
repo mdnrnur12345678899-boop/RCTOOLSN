@@ -73,6 +73,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     inputRange = initial.inputRange,
                     inputPassword = initial.inputPassword,
                     autoRequestNumber = initial.autoRequestNumber,
+                    checkNumberBeforeCreate = initial.checkNumberBeforeCreate,
                     createdAccounts = restoredCreated,
                     showTelegramJoinDialog = !initial.hideTelegramDialog
                 )
@@ -206,6 +207,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.saveAutoRequestNumber(enabled) }
     }
 
+    fun toggleCheckNumberBeforeCreate(enabled: Boolean) {
+        _uiState.update { it.copy(checkNumberBeforeCreate = enabled) }
+        viewModelScope.launch { prefsRepo.saveCheckNumberBeforeCreate(enabled) }
+    }
+
 
 
     fun launchCreateAccount() {
@@ -242,14 +248,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         pollingJobs.keys.toList().forEach { cancelPollingJobs(it) }
 
+        val shouldCheckFirst = currentState.checkNumberBeforeCreate
+        val startUrl = if (shouldCheckFirst) UserPrefs.TARGET_IDENTIFY_URL else UserPrefs.TARGET_FACEBOOK_URL
+        val startTitle = if (shouldCheckFirst) "limited.facebook.com/login/identify/" else "limited.facebook.com/reg/"
+
         val newTabs = (1..count).map { index ->
             val id = nextTabId++
             WebTabSession(
                 tabId = id,
                 label = "#$index",
-                url = UserPrefs.TARGET_IDENTIFY_URL,
-                pageTitle = "limited.facebook.com/login/identify/",
-                isIdentifyStage = true
+                url = startUrl,
+                pageTitle = startTitle,
+                isIdentifyStage = shouldCheckFirst
             )
         }
 
@@ -267,7 +277,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             prefsRepo.saveCreatedAccountsJson("")
         }
 
-        // Request an initial number for each tab to check via login/identify first
+        // Request an initial number for each tab (checks via identify if Check is ON, or directly fills reg if Check is OFF)
         if (_uiState.value.apiKey.isNotBlank() && _uiState.value.inputRange.trim().isNotBlank()) {
             newTabs.forEach { tab ->
                 requestNumberForTab(tab.tabId)
@@ -276,18 +286,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addExtraWebTab() {
-        val current = _uiState.value.webTabs
+        val currentState = _uiState.value
+        val current = currentState.webTabs
         if (current.size >= 5) {
             showSnackbar("Maximum 5 separate Web tabs allowed")
             return
         }
+        val shouldCheckFirst = currentState.checkNumberBeforeCreate
         val id = nextTabId++
         val newTab = WebTabSession(
             tabId = id,
             label = "#${current.size + 1}",
-            url = UserPrefs.TARGET_IDENTIFY_URL,
-            pageTitle = "limited.facebook.com/login/identify/",
-            isIdentifyStage = true
+            url = if (shouldCheckFirst) UserPrefs.TARGET_IDENTIFY_URL else UserPrefs.TARGET_FACEBOOK_URL,
+            pageTitle = if (shouldCheckFirst) "limited.facebook.com/login/identify/" else "limited.facebook.com/reg/",
+            isIdentifyStage = shouldCheckFirst
         )
         _uiState.update {
             it.copy(

@@ -111,6 +111,7 @@ fun HomeScreen(
     onPasswordChanged: (String) -> Unit,
     onGeneratePassword: () -> Unit,
     onToggleAutoRequest: (Boolean) -> Unit,
+    onToggleCheckNumber: (Boolean) -> Unit,
     onCreateAccountClick: () -> Unit,
     onRefreshBalance: () -> Unit,
     onOpenRanges: () -> Unit,
@@ -568,6 +569,53 @@ fun HomeScreen(
                             checked = uiState.autoRequestNumber,
                             onCheckedChange = onToggleAutoRequest,
                             modifier = Modifier.testTag("auto_request_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (uiState.checkNumberBeforeCreate) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (uiState.checkNumberBeforeCreate) "Check: ON" else "Check: OFF",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = if (uiState.checkNumberBeforeCreate) {
+                                    "Fresh number check before create"
+                                } else {
+                                    "Create directly without checking number"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.checkNumberBeforeCreate,
+                            onCheckedChange = onToggleCheckNumber,
+                            modifier = Modifier.testTag("check_number_switch")
                         )
                     }
 

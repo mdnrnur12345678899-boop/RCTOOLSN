@@ -74,6 +74,7 @@ data class MainUiState(
     val inputRange: String = "",
     val inputPassword: String = "",
     val autoRequestNumber: Boolean = true,
+    val checkNumberBeforeCreate: Boolean = true,
     // API Health & Balance
     val apiHealth: ApiHealthInfo? = null,
     val isCheckingHealth: Boolean = false,

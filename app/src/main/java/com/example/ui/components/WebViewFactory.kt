@@ -80,9 +80,9 @@ private class RchubWebBridge(
     fun checkCookies() {
         webView.post {
             if (isIdentifyStage()) return@post
-            CookieManager.getInstance().flush()
             val (fullCookie, cUser) = extractFacebookCookies()
             if (!cUser.isNullOrBlank()) {
+                CookieManager.getInstance().flush()
                 onAccountCreated(tabId, cUser, fullCookie)
             }
         }
@@ -91,9 +91,9 @@ private class RchubWebBridge(
     @JavascriptInterface
     fun onFailureDetected(reason: String) {
         webView.post {
-            CookieManager.getInstance().flush()
             val (fullCookie, cUser) = extractFacebookCookies()
             if (!isIdentifyStage() && !cUser.isNullOrBlank()) {
+                CookieManager.getInstance().flush()
                 onAccountCreated(tabId, cUser, fullCookie)
             } else {
                 onAccountFailed(tabId, reason)
@@ -104,9 +104,9 @@ private class RchubWebBridge(
     @JavascriptInterface
     fun onInvalidNumberDetected(reason: String) {
         webView.post {
-            CookieManager.getInstance().flush()
             val (fullCookie, cUser) = extractFacebookCookies()
             if (!isIdentifyStage() && !cUser.isNullOrBlank()) {
+                CookieManager.getInstance().flush()
                 onAccountCreated(tabId, cUser, fullCookie)
             } else {
                 onInvalidNumber(tabId, reason)
@@ -177,15 +177,21 @@ fun createConfiguredWebView(
 ): WebView {
     return WebView(context).apply {
         setBackgroundColor(android.graphics.Color.WHITE)
+        setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+        isVerticalScrollBarEnabled = true
+        isHorizontalScrollBarEnabled = false
         layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
-        // Prevent parent LazyColumn/ScrollView from stealing scroll/touch gestures inside compact panes
+        // Only hold touch intercept when WebView can actually scroll so parent LazyColumn remains smooth
         setOnTouchListener { view, event ->
+            val canScroll = view.canScrollVertically(-1) || view.canScrollVertically(1)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    if (canScroll) {
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     view.parent?.requestDisallowInterceptTouchEvent(false)
@@ -202,6 +208,10 @@ fun createConfiguredWebView(
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+            loadsImagesAutomatically = true
+            javaScriptCanOpenWindowsAutomatically = false
+            mediaPlaybackRequiresUserGesture = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         CookieManager.getInstance().setAcceptCookie(true)
@@ -926,14 +936,23 @@ fun createConfiguredWebView(
                                 'rate limit',
                                 'account limit',
                                 'reached the limit',
+                                'reached a limit',
+                                'we limit',
+                                'limit how often',
                                 'daily limit',
+                                'creation limit',
+                                'sign up limit',
+                                'signup limit',
                                 'limit reached',
                                 'limit exceeded',
+                                'slow down',
                                 'too many attempts',
                                 'too many requests',
                                 "you've tried too many",
                                 'temporarily blocked',
+                                'temporarily restricted',
                                 'action blocked',
+                                'blocked from',
                                 'temporarily unavailable',
                                 "you can't use this feature",
                                 "feature isn't available",
@@ -946,6 +965,8 @@ fun createConfiguredWebView(
                                 'cannot create',
                                 'unable to create',
                                 'unable to process',
+                                "couldn't process",
+                                'could not process',
                                 "couldn't register",
                                 'your account has been disabled',
                                 'account has been disabled',
@@ -1001,6 +1022,8 @@ fun createConfiguredWebView(
                                 'অ্যাকাউন্ট বন্ধ',
                                 'স্থগিত',
                                 'সীমা অতিক্রম',
+                                'লিমিট',
+                                'সীমা',
                                 'অনেকবার চেষ্টা',
                                 'সাময়িকভাবে ব্লক',
                                 'নিরাপত্তা যাচাই',
@@ -1034,14 +1057,14 @@ fun createConfiguredWebView(
                                 var b = parseInt(m[3], 10);
                                 var a = m[4] !== undefined ? parseFloat(m[4]) : 1.0;
                                 if (isNaN(a) || a < 0.25) return false;
-                                return r >= 165 && g <= 95 && b <= 95 && (r - Math.max(g, b)) >= 65;
+                                return r >= 145 && g <= 115 && b <= 115 && (r - Math.max(g, b)) >= 55;
                             }
 
                             function extractContainerMessage(el) {
                                 var cur = el;
                                 for (var step = 0; step < 4 && cur; step++) {
                                     var t = (cur.innerText || cur.textContent || '').replace(/\s+/g, ' ').trim();
-                                    if (t.length >= 4 && t.length <= 180) {
+                                    if (t.length >= 4 && t.length <= 200) {
                                         return t;
                                     }
                                     cur = cur.parentElement;
@@ -1067,7 +1090,7 @@ fun createConfiguredWebView(
                                                 var targetErr = document.getElementById(ids[k]);
                                                 if (targetErr && isVisible(targetErr)) {
                                                     var tTxt = (targetErr.innerText || targetErr.textContent || '').replace(/\s+/g, ' ').trim();
-                                                    if (tTxt.length >= 4 && tTxt.length <= 200) return tTxt;
+                                                    if (tTxt.length >= 4 && tTxt.length <= 220) return tTxt;
                                                 }
                                             }
                                         }
@@ -1076,9 +1099,10 @@ fun createConfiguredWebView(
                                         return 'Invalid input error';
                                     }
 
-                                    // 2) Visible red text, red error banners, red borders, or red SVG/icon alerts
-                                    var candidates = document.querySelectorAll('[role="alert"], [data-sigil*="error"], #reg_error, #reg_error_inner, ._585n, .uiBoxRed, [class*="error" i], [aria-live="assertive"], svg, i, span, div, p, label, input');
-                                    for (var i = 0; i < candidates.length; i++) {
+                                    // 2) Targeted error/red selectors only (fast, avoids full-page layout thrashing)
+                                    var candidates = document.querySelectorAll('[role="alert"], [data-sigil*="error"], #reg_error, #reg_error_inner, ._585n, .uiBoxRed, [class*="error" i], [aria-live="assertive"], [style*="color" i], svg, input[name]');
+                                    var limitCount = Math.min(candidates.length, 45);
+                                    for (var i = 0; i < limitCount; i++) {
                                         var el = candidates[i];
                                         if (!isVisible(el)) continue;
                                         var tag = (el.tagName || '').toUpperCase();
@@ -1090,11 +1114,11 @@ fun createConfiguredWebView(
                                         var hasRedColor = isRedCssColor(cs.color);
                                         var hasRedBg = isRedCssColor(cs.backgroundColor);
                                         var hasRedBorder = isRedCssColor(cs.borderTopColor) || isRedCssColor(cs.borderBottomColor) || isRedCssColor(cs.borderLeftColor) || isRedCssColor(cs.borderRightColor);
-                                        var hasRedSvg = (tag === 'SVG' || tag === 'PATH') && (isRedCssColor(cs.fill) || isRedCssColor(cs.stroke));
+                                        var hasRedSvg = tag === 'SVG' && (isRedCssColor(cs.fill) || isRedCssColor(cs.stroke));
 
                                         if (hasRedColor || hasRedBg || hasRedBorder || hasRedSvg) {
                                             var directTxt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-                                            if (tag !== 'INPUT' && directTxt.length >= 4 && directTxt.length <= 220) {
+                                            if (tag !== 'INPUT' && directTxt.length >= 4 && directTxt.length <= 240) {
                                                 return directTxt;
                                             }
                                             var containerMsg = extractContainerMessage(el);
@@ -1113,7 +1137,8 @@ fun createConfiguredWebView(
                                     var lines = (rawBody || '').split(/\n+/);
                                     for (var i = 0; i < lines.length; i++) {
                                         var ln = lines[i].replace(/\s+/g, ' ').trim();
-                                        if (ln.toLowerCase().indexOf(pattern) !== -1 && ln.length >= 4) {
+                                        var lnNorm = ln.replace(/[\u2018\u2019\u02BC]/g, "'").toLowerCase();
+                                        if (lnNorm.indexOf(pattern) !== -1 && ln.length >= 4) {
                                             return ln.slice(0, 140);
                                         }
                                     }
@@ -1248,12 +1273,25 @@ fun createConfiguredWebView(
                                         }
                                         var idHardBlocks = [
                                             'temporarily blocked',
+                                            'temporarily restricted',
                                             'action blocked',
+                                            'blocked from',
                                             'too many requests',
+                                            'too many attempts',
                                             "you've tried too many",
                                             "you can't use this feature",
                                             'rate limit',
+                                            'account limit',
+                                            'daily limit',
+                                            'reached the limit',
+                                            'reached a limit',
+                                            'we limit',
+                                            'limit how often',
+                                            'limit reached',
                                             'limit exceeded',
+                                            'slow down',
+                                            'লিমিট',
+                                            'সীমা',
                                             'সীমা অতিক্রম',
                                             'সাময়িকভাবে ব্লক'
                                         ];
@@ -1262,6 +1300,10 @@ fun createConfiguredWebView(
                                                 failNow(extractMatchedLine(idRawBody, idHardBlocks[hb]));
                                                 return;
                                             }
+                                        }
+                                        if (/\blimit\b/.test(idBody)) {
+                                            failNow(extractMatchedLine(idRawBody, 'limit'));
+                                            return;
                                         }
 
                                         // If Search redirected directly to registration (/reg/ or /r.php) -> Fresh Number
@@ -1363,6 +1405,38 @@ fun createConfiguredWebView(
                                             return;
                                         }
 
+                                        // Invalid number on Identify -> fail immediately with reason
+                                        for (var ipId = 0; ipId < invalidNumberPatterns.length; ipId++) {
+                                            if (idBody.indexOf(invalidNumberPatterns[ipId]) !== -1) {
+                                                failNow(extractMatchedLine(idRawBody, invalidNumberPatterns[ipId]));
+                                                return;
+                                            }
+                                        }
+
+                                        // During checking, if "try again" / temporary problem occurs -> change number and re-check (no error)
+                                        var idRetryPatterns = [
+                                            'please try again',
+                                            'try again later',
+                                            'try again',
+                                            'something went wrong',
+                                            'there was a problem',
+                                            'having trouble',
+                                            'unable to process',
+                                            'আবার চেষ্টা করুন',
+                                            'পরে চেষ্টা করুন',
+                                            'সমস্যা হয়েছে'
+                                        ];
+                                        for (var rp = 0; rp < idRetryPatterns.length; rp++) {
+                                            if (idBody.indexOf(idRetryPatterns[rp]) !== -1) {
+                                                window._rchubResultLocked = true;
+                                                window._rchubWaitingNewNumber = true;
+                                                if (window.RchubBridge) {
+                                                    window.RchubBridge.onIdentifyAccountFound();
+                                                }
+                                                return;
+                                            }
+                                        }
+
                                         // Check Create Account prompt/text after search submitted -> No account exists, stop checking & use number
                                         if (window._rchubIdentifySearchSubmitted) {
                                             var createAccountPatterns = [
@@ -1397,23 +1471,28 @@ fun createConfiguredWebView(
                                             }
                                         }
 
-                                        // Invalid number on Identify -> fail immediately with reason
-                                        for (var ipId = 0; ipId < invalidNumberPatterns.length; ipId++) {
-                                            if (idBody.indexOf(invalidNumberPatterns[ipId]) !== -1) {
-                                                failNow(extractMatchedLine(idRawBody, invalidNumberPatterns[ipId]));
-                                                return;
-                                            }
-                                        }
-
-                                        // Red error / alert / Try Again / Error during Identify -> fail immediately with reason
-                                        var idRedErr = findRedErrorIndicatorReason();
-                                        if (idRedErr) {
-                                            failNow(idRedErr);
-                                            return;
-                                        }
-                                        for (var fpId = 0; fpId < failPatterns.length; fpId++) {
-                                            if (idBody.indexOf(failPatterns[fpId]) !== -1) {
-                                                failNow(extractMatchedLine(idRawBody, failPatterns[fpId]));
+                                        // Other red errors on Identify (run only when body changes to keep browser smooth)
+                                        if (idBody !== window._rchubLastIdCheckedBody) {
+                                            window._rchubLastIdCheckedBody = idBody;
+                                            var idRedErr = findRedErrorIndicatorReason();
+                                            if (idRedErr) {
+                                                var lowerIdRed = idRedErr.toLowerCase();
+                                                if (
+                                                    lowerIdRed.indexOf('limit') !== -1 ||
+                                                    lowerIdRed.indexOf('block') !== -1 ||
+                                                    lowerIdRed.indexOf('disabled') !== -1 ||
+                                                    lowerIdRed.indexOf('invalid') !== -1 ||
+                                                    lowerIdRed.indexOf('লিমিট') !== -1 ||
+                                                    lowerIdRed.indexOf('সীমা') !== -1
+                                                ) {
+                                                    failNow(idRedErr);
+                                                } else {
+                                                    window._rchubResultLocked = true;
+                                                    window._rchubWaitingNewNumber = true;
+                                                    if (window.RchubBridge) {
+                                                        window.RchubBridge.onIdentifyAccountFound();
+                                                    }
+                                                }
                                                 return;
                                             }
                                         }
@@ -1433,7 +1512,8 @@ fun createConfiguredWebView(
                                         lowerTitle.indexOf('something went wrong') !== -1 ||
                                         lowerTitle.indexOf('page not found') !== -1 ||
                                         lowerTitle.indexOf('account disabled') !== -1 ||
-                                        lowerTitle.indexOf('suspended') !== -1
+                                        lowerTitle.indexOf('suspended') !== -1 ||
+                                        lowerTitle.indexOf('limit') !== -1
                                     ) {
                                         failNow(pageTitle);
                                         return;
@@ -1446,16 +1526,16 @@ fun createConfiguredWebView(
                                     for (var a = 0; a < alerts.length; a++) {
                                         if (!isVisible(alerts[a])) continue;
                                         var alertTxt = (alerts[a].innerText || alerts[a].textContent || '').replace(/\s+/g, ' ').trim();
-                                        if (!alertTxt || alertTxt.length < 4 || alertTxt.length > 260) continue;
-                                        var lowerAlert = alertTxt.toLowerCase();
+                                        if (!alertTxt || alertTxt.length < 4 || alertTxt.length > 600) continue;
+                                        var lowerAlert = alertTxt.replace(/[\u2018\u2019\u02BC]/g, "'").toLowerCase();
 
-                                        // Birthday / Date of Birth prompt -> fix DOB & auto-click Next (unless fatal error/try-again)
+                                        // Birthday / Date of Birth prompt -> fix DOB & auto-click Next (unless fatal error/limit/try-again)
                                         if (isBirthdayAlertBanner(lowerAlert, birthdayVisible)) {
                                             fixBirthdayAndRetryNext(alertTxt.slice(0, 140));
                                             return;
                                         }
 
-                                        // Any visible alert/error banner (invalid number, try again, limit, error, etc.) -> fail immediately with reason
+                                        // Any visible alert/error banner (limit, invalid number, try again, error, etc.) -> fail immediately with reason
                                         failNow(alertTxt);
                                         return;
                                     }
@@ -1464,7 +1544,7 @@ fun createConfiguredWebView(
                                     var bodyText = rawBody.replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, ' ').toLowerCase();
                                     if (bodyText) {
                                         var dobBodyPat = findBirthdayBodyErrorPattern(bodyText, birthdayVisible);
-                                        if (dobBodyPat && bodyText.indexOf('try again') === -1 && bodyText.indexOf('something went wrong') === -1) {
+                                        if (dobBodyPat && bodyText.indexOf('try again') === -1 && bodyText.indexOf('something went wrong') === -1 && bodyText.indexOf('limit') === -1) {
                                             fixBirthdayAndRetryNext(extractMatchedLine(rawBody, dobBodyPat));
                                             return;
                                         }
@@ -1474,16 +1554,6 @@ fun createConfiguredWebView(
                                                 return;
                                             }
                                         }
-                                    }
-
-                                    // Check any red error text, red border, red SVG/icon, or aria-invalid element -> fail immediately
-                                    var redReason = findRedErrorIndicatorReason();
-                                    if (redReason) {
-                                        failNow(redReason);
-                                        return;
-                                    }
-
-                                    if (bodyText) {
                                         for (var fp = 0; fp < failPatterns.length; fp++) {
                                             if (bodyText.indexOf(failPatterns[fp]) !== -1) {
                                                 if (findBirthdayBodyErrorPattern(failPatterns[fp], birthdayVisible)) {
@@ -1494,9 +1564,19 @@ fun createConfiguredWebView(
                                                 return;
                                             }
                                         }
-                                        if (/\b(?:error|failed)\b/.test(bodyText)) {
-                                            var errWordMatch = /\b(?:error|failed)\b/.exec(bodyText);
+                                        if (/\b(?:limit|error|failed|blocked)\b/.test(bodyText)) {
+                                            var errWordMatch = /\b(?:limit|error|failed|blocked)\b/.exec(bodyText);
                                             failNow(extractMatchedLine(rawBody, errWordMatch ? errWordMatch[0] : 'error'));
+                                            return;
+                                        }
+                                    }
+
+                                    // Check any red error text, red border, red SVG/icon, or aria-invalid element (only when body changed)
+                                    if (bodyText !== window._rchubLastRegCheckedBody) {
+                                        window._rchubLastRegCheckedBody = bodyText;
+                                        var redReason = findRedErrorIndicatorReason();
+                                        if (redReason) {
+                                            failNow(redReason);
                                             return;
                                         }
                                     }

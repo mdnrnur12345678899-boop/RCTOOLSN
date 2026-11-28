@@ -266,6 +266,7 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                                 onPasswordChanged = viewModel::updateInputPassword,
                                 onGeneratePassword = viewModel::generateStrongPassword,
                                 onToggleAutoRequest = viewModel::toggleAutoRequestNumber,
+                                onToggleCheckNumber = viewModel::toggleCheckNumberBeforeCreate,
                                 onCreateAccountClick = viewModel::launchCreateAccount,
                                 onRefreshBalance = viewModel::refreshBalance,
                                 onOpenRanges = { viewModel.navigateTo(AppDestination.RANGES) },

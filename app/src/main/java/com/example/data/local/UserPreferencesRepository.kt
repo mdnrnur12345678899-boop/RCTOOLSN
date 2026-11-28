@@ -20,6 +20,7 @@ data class UserPrefs(
     val inputRange: String = "",
     val inputPassword: String = "",
     val autoRequestNumber: Boolean = true,
+    val checkNumberBeforeCreate: Boolean = true,
     val createdAccountsJson: String = "",
     val hideTelegramDialog: Boolean = false
 ) {
@@ -39,6 +40,7 @@ class UserPreferencesRepository(private val context: Context) {
         val INPUT_RANGE = stringPreferencesKey("input_range")
         val INPUT_PASSWORD = stringPreferencesKey("input_password")
         val AUTO_REQUEST_NUMBER = booleanPreferencesKey("auto_request_number")
+        val CHECK_NUMBER_BEFORE_CREATE = booleanPreferencesKey("check_number_before_create")
         val CREATED_ACCOUNTS_JSON = stringPreferencesKey("created_accounts_json")
         val HIDE_TELEGRAM_DIALOG = booleanPreferencesKey("hide_telegram_dialog")
     }
@@ -51,6 +53,7 @@ class UserPreferencesRepository(private val context: Context) {
             inputRange = prefs[Keys.INPUT_RANGE] ?: "",
             inputPassword = prefs[Keys.INPUT_PASSWORD] ?: "",
             autoRequestNumber = prefs[Keys.AUTO_REQUEST_NUMBER] ?: true,
+            checkNumberBeforeCreate = prefs[Keys.CHECK_NUMBER_BEFORE_CREATE] ?: true,
             createdAccountsJson = prefs[Keys.CREATED_ACCOUNTS_JSON] ?: "",
             hideTelegramDialog = prefs[Keys.HIDE_TELEGRAM_DIALOG] ?: false
         )
@@ -74,6 +77,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun saveAutoRequestNumber(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_REQUEST_NUMBER] = enabled }
+    }
+
+    suspend fun saveCheckNumberBeforeCreate(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CHECK_NUMBER_BEFORE_CREATE] = enabled }
     }
 
     suspend fun saveCreatedAccountsJson(json: String) {
