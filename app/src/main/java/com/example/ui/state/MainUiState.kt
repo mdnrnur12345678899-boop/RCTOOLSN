@@ -12,6 +12,7 @@ import com.example.data.model.RangeInfo
 
 enum class AppDestination {
     HOME,
+    HISTORY,
     WEB,
     RANGES,
     OTP_API
@@ -30,6 +31,13 @@ enum class WebAccountOutcome {
     FAILED
 }
 
+enum class LiveCheckStatus {
+    UNCHECKED,
+    CHECKING,
+    LIVE,
+    DIE
+}
+
 data class CreatedAccountRecord(
     val tabId: Int,
     val number: String,
@@ -37,7 +45,8 @@ data class CreatedAccountRecord(
     val cookie: String,
     val password: String,
     val otp: String = "",
-    val isWaitingOtp: Boolean = true
+    val isWaitingOtp: Boolean = true,
+    val liveStatus: LiveCheckStatus = LiveCheckStatus.UNCHECKED
 )
 
 data class WebTabSession(
@@ -87,7 +96,15 @@ data class MainUiState(
     val webTabs: List<WebTabSession> = emptyList(),
     val activeTabId: Int? = null,
     val createdAccounts: List<CreatedAccountRecord> = emptyList(),
+    val savedHistory: List<CreatedAccountRecord> = emptyList(),
     val showWebViews: Boolean = false,
+    // Live UID Check WebView Dialog (dongvanfb.net/check_live_uid/)
+    val liveCheckDialogOpen: Boolean = false,
+    val liveCheckTargetUids: List<String> = emptyList(),
+    val liveCheckLiveUids: Set<String> = emptySet(),
+    val liveCheckDieUids: Set<String> = emptySet(),
+    val liveCheckStatusText: String = "",
+    val isLiveChecking: Boolean = false,
     // Ranges & Feed
     val selectedRangesTab: RangesSubTab = RangesSubTab.LIVE_FB,
     val liveRanges: List<RangeInfo> = emptyList(),

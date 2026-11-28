@@ -22,6 +22,7 @@ data class UserPrefs(
     val autoRequestNumber: Boolean = true,
     val checkNumberBeforeCreate: Boolean = true,
     val createdAccountsJson: String = "",
+    val savedHistoryJson: String = "",
     val hideTelegramDialog: Boolean = false
 ) {
     companion object {
@@ -29,6 +30,7 @@ data class UserPrefs(
         const val DEFAULT_API_KEY = ""
         const val TARGET_IDENTIFY_URL = "https://limited.facebook.com/login/identify/?"
         const val TARGET_FACEBOOK_URL = "https://limited.facebook.com/reg/"
+        const val TARGET_LIVE_CHECK_URL = "https://dongvanfb.net/check_live_uid/"
     }
 }
 
@@ -42,6 +44,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_REQUEST_NUMBER = booleanPreferencesKey("auto_request_number")
         val CHECK_NUMBER_BEFORE_CREATE = booleanPreferencesKey("check_number_before_create")
         val CREATED_ACCOUNTS_JSON = stringPreferencesKey("created_accounts_json")
+        val SAVED_HISTORY_JSON = stringPreferencesKey("saved_history_json")
         val HIDE_TELEGRAM_DIALOG = booleanPreferencesKey("hide_telegram_dialog")
     }
 
@@ -55,6 +58,7 @@ class UserPreferencesRepository(private val context: Context) {
             autoRequestNumber = prefs[Keys.AUTO_REQUEST_NUMBER] ?: true,
             checkNumberBeforeCreate = prefs[Keys.CHECK_NUMBER_BEFORE_CREATE] ?: true,
             createdAccountsJson = prefs[Keys.CREATED_ACCOUNTS_JSON] ?: "",
+            savedHistoryJson = prefs[Keys.SAVED_HISTORY_JSON] ?: "",
             hideTelegramDialog = prefs[Keys.HIDE_TELEGRAM_DIALOG] ?: false
         )
     }
@@ -85,6 +89,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun saveCreatedAccountsJson(json: String) {
         context.dataStore.edit { it[Keys.CREATED_ACCOUNTS_JSON] = json }
+    }
+
+    suspend fun saveSavedHistoryJson(json: String) {
+        context.dataStore.edit { it[Keys.SAVED_HISTORY_JSON] = json }
     }
 
     suspend fun saveHideTelegramDialog(hide: Boolean) {

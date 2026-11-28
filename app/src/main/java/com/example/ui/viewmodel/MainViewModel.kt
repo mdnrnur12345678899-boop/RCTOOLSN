@@ -11,6 +11,7 @@ import com.example.ui.components.OtpNotificationHelper
 import com.example.ui.components.clearAllBrowserProfilesData
 import com.example.ui.state.AppDestination
 import com.example.ui.state.CreatedAccountRecord
+import com.example.ui.state.LiveCheckStatus
 import com.example.ui.state.MainUiState
 import com.example.ui.state.RangesSubTab
 import com.example.ui.state.WebAccountOutcome
@@ -62,7 +63,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val initial = prefsRepo.userPrefsFlow.first()
             val restoredCreated = decodeCreatedAccounts(initial.createdAccountsJson)
-            val maxRestoredTabId = restoredCreated.maxOfOrNull { it.tabId } ?: 0
+            val restoredHistory = decodeCreatedAccounts(initial.savedHistoryJson).distinctBy { it.cUser }
+            val maxRestoredTabId = (restoredCreated + restoredHistory).maxOfOrNull { it.tabId } ?: 0
             if (maxRestoredTabId >= nextTabId) {
                 nextTabId = maxRestoredTabId + 1
             }
@@ -76,6 +78,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     autoRequestNumber = initial.autoRequestNumber,
                     checkNumberBeforeCreate = initial.checkNumberBeforeCreate,
                     createdAccounts = restoredCreated,
+                    savedHistory = restoredHistory,
                     showTelegramJoinDialog = !initial.hideTelegramDialog
                 )
             }
@@ -575,20 +578,203 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun retryOtpForCreatedAccount(cUser: String) {
-        val state = _uiState.value
-        val rec = state.createdAccounts.firstOrNull { it.cUser == cUser } ?: return
-        if (rec.number.isBlank() || state.apiKey.isBlank()) return
-        var updatedHistory: List<CreatedAccountRecord> = emptyList()
-        _uiState.update { s ->
-            val updated = s.createdAccounts.map {
-                if (it.cUser == cUser) it.copy(isWaitingOtp = true) else it
-            }
-            updatedHistory = updated
-            s.copy(createdAccounts = updated)
+    fun saveAccountToHistory(record: CreatedAccountRecord) {
+        val cleanCUser = record.cUser.trim()
+        if (cleanCUser.isBlank()) return
+        val currentHistory = _uiState.value.savedHistory
+        if (currentHistory.any { it.cUser == cleanCUser }) {
+            showSnackbar("UID $cleanCUser already saved in History")
+            return
+        }
+        val normalized = record.copy(cUser = cleanCUser)
+        val updated = listOf(normalized) + currentHistory
+        _uiState.update {
+            it.copy(
+                savedHistory = updated,
+                snackbarMessage = "Saved to History"
+            )
         }
         viewModelScope.launch {
-            prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(updatedHistory))
+            prefsRepo.saveSavedHistoryJson(encodeCreatedAccounts(updated))
+        }
+    }
+
+    fun deleteHistoryItem(cUser: String) {
+        val updated = _uiState.value.savedHistory.filterNot { it.cUser == cUser }
+        _uiState.update {
+            it.copy(
+                savedHistory = updated,
+                snackbarMessage = "Removed from History"
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.saveSavedHistoryJson(encodeCreatedAccounts(updated))
+        }
+    }
+
+    fun clearAllSavedHistory() {
+        if (_uiState.value.savedHistory.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                savedHistory = emptyList(),
+                snackbarMessage = "All History deleted"
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.saveSavedHistoryJson("")
+        }
+    }
+
+    fun openLiveCheckForSingle(cUser: String) {
+        val cleanUid = cUser.trim()
+        if (cleanUid.isBlank()) {
+            showSnackbar("No UID to check")
+            return
+        }
+        openLiveCheckForUids(listOf(cleanUid))
+    }
+
+    fun openLiveCheckForAllHistory() {
+        val allUids = _uiState.value.savedHistory
+            .map { it.cUser.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (allUids.isEmpty()) {
+            showSnackbar("History is empty")
+            return
+        }
+        openLiveCheckForUids(allUids)
+    }
+
+    private fun openLiveCheckForUids(uids: List<String>) {
+        val targetSet = uids.toSet()
+        _uiState.update { state ->
+            state.copy(
+                liveCheckDialogOpen = true,
+                liveCheckTargetUids = uids,
+                liveCheckLiveUids = emptySet(),
+                liveCheckDieUids = emptySet(),
+                liveCheckStatusText = "Opening dongvanfb.net (${uids.size} UID)...",
+                isLiveChecking = true,
+                createdAccounts = state.createdAccounts.map { rec ->
+                    if (rec.cUser in targetSet) rec.copy(liveStatus = LiveCheckStatus.CHECKING) else rec
+                },
+                savedHistory = state.savedHistory.map { rec ->
+                    if (rec.cUser in targetSet) rec.copy(liveStatus = LiveCheckStatus.CHECKING) else rec
+                }
+            )
+        }
+    }
+
+    fun onLiveCheckStatusText(statusText: String) {
+        val clean = statusText.trim()
+        if (clean.isBlank()) return
+        _uiState.update { it.copy(liveCheckStatusText = clean) }
+    }
+
+    fun onLiveCheckProgress(liveUids: Set<String>, dieUids: Set<String>, statusText: String) {
+        var updatedCreatedToSave: List<CreatedAccountRecord>? = null
+        var updatedHistoryToSave: List<CreatedAccountRecord>? = null
+        _uiState.update { state ->
+            val targetSet = state.liveCheckTargetUids.toSet()
+            val mergedLive = state.liveCheckLiveUids + liveUids
+            val mergedDie = (state.liveCheckDieUids + dieUids) - mergedLive
+            val allResolved = targetSet.isNotEmpty() && targetSet.all { it in mergedLive || it in mergedDie }
+
+            val newCreated = state.createdAccounts.map { rec ->
+                when {
+                    rec.cUser in mergedLive -> rec.copy(liveStatus = LiveCheckStatus.LIVE)
+                    rec.cUser in mergedDie -> rec.copy(liveStatus = LiveCheckStatus.DIE)
+                    else -> rec
+                }
+            }
+            if (newCreated != state.createdAccounts) {
+                updatedCreatedToSave = newCreated
+            }
+
+            val newHistory = state.savedHistory.map { rec ->
+                when {
+                    rec.cUser in mergedLive -> rec.copy(liveStatus = LiveCheckStatus.LIVE)
+                    rec.cUser in mergedDie -> rec.copy(liveStatus = LiveCheckStatus.DIE)
+                    else -> rec
+                }
+            }
+            if (newHistory != state.savedHistory) {
+                updatedHistoryToSave = newHistory
+            }
+
+            state.copy(
+                liveCheckLiveUids = mergedLive,
+                liveCheckDieUids = mergedDie,
+                liveCheckStatusText = statusText.ifBlank { state.liveCheckStatusText },
+                isLiveChecking = !allResolved,
+                createdAccounts = newCreated,
+                savedHistory = newHistory
+            )
+        }
+        updatedCreatedToSave?.let { list ->
+            viewModelScope.launch { prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(list)) }
+        }
+        updatedHistoryToSave?.let { list ->
+            viewModelScope.launch { prefsRepo.saveSavedHistoryJson(encodeCreatedAccounts(list)) }
+        }
+    }
+
+    fun closeLiveCheckDialog() {
+        var updatedCreatedToSave: List<CreatedAccountRecord>? = null
+        var updatedHistoryToSave: List<CreatedAccountRecord>? = null
+        _uiState.update { state ->
+            val cleanCreated = state.createdAccounts.map { rec ->
+                if (rec.liveStatus == LiveCheckStatus.CHECKING) rec.copy(liveStatus = LiveCheckStatus.UNCHECKED) else rec
+            }
+            if (cleanCreated != state.createdAccounts) updatedCreatedToSave = cleanCreated
+
+            val cleanHistory = state.savedHistory.map { rec ->
+                if (rec.liveStatus == LiveCheckStatus.CHECKING) rec.copy(liveStatus = LiveCheckStatus.UNCHECKED) else rec
+            }
+            if (cleanHistory != state.savedHistory) updatedHistoryToSave = cleanHistory
+
+            state.copy(
+                liveCheckDialogOpen = false,
+                isLiveChecking = false,
+                createdAccounts = cleanCreated,
+                savedHistory = cleanHistory
+            )
+        }
+        updatedCreatedToSave?.let { list ->
+            viewModelScope.launch { prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(list)) }
+        }
+        updatedHistoryToSave?.let { list ->
+            viewModelScope.launch { prefsRepo.saveSavedHistoryJson(encodeCreatedAccounts(list)) }
+        }
+    }
+
+    fun retryOtpForCreatedAccount(cUser: String) {
+        val state = _uiState.value
+        val rec = state.createdAccounts.firstOrNull { it.cUser == cUser }
+            ?: state.savedHistory.firstOrNull { it.cUser == cUser }
+            ?: return
+        if (rec.number.isBlank() || state.apiKey.isBlank()) return
+        var updatedCreated: List<CreatedAccountRecord>? = null
+        var updatedHistory: List<CreatedAccountRecord>? = null
+        _uiState.update { s ->
+            val nextCreated = s.createdAccounts.map {
+                if (it.cUser == cUser) it.copy(isWaitingOtp = true) else it
+            }
+            if (nextCreated != s.createdAccounts) updatedCreated = nextCreated
+
+            val nextHistory = s.savedHistory.map {
+                if (it.cUser == cUser) it.copy(isWaitingOtp = true) else it
+            }
+            if (nextHistory != s.savedHistory) updatedHistory = nextHistory
+
+            s.copy(createdAccounts = nextCreated, savedHistory = nextHistory)
+        }
+        updatedCreated?.let { list ->
+            viewModelScope.launch { prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(list)) }
+        }
+        updatedHistory?.let { list ->
+            viewModelScope.launch { prefsRepo.saveSavedHistoryJson(encodeCreatedAccounts(list)) }
         }
         val queryNum = rec.number.removePrefix("+")
         val targetTabId = if (rec.tabId > 0) rec.tabId else nextTabId++
@@ -607,6 +793,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     put("password", rec.password)
                     put("otp", rec.otp)
                     put("isWaitingOtp", rec.isWaitingOtp)
+                    put("liveStatus", rec.liveStatus.name)
                 }
             )
         }
@@ -625,6 +812,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val otp = obj.optString("otp", "")
                         val number = obj.optString("number", "")
                         val defaultWaiting = otp.isBlank() && number.isNotBlank()
+                        val rawLive = obj.optString("liveStatus", LiveCheckStatus.UNCHECKED.name)
+                        val parsedLive = runCatching { LiveCheckStatus.valueOf(rawLive) }
+                            .getOrDefault(LiveCheckStatus.UNCHECKED)
+                            .let { if (it == LiveCheckStatus.CHECKING) LiveCheckStatus.UNCHECKED else it }
                         add(
                             CreatedAccountRecord(
                                 tabId = obj.optInt("tabId"),
@@ -633,7 +824,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 cookie = obj.optString("cookie"),
                                 password = obj.optString("password"),
                                 otp = otp,
-                                isWaitingOtp = obj.optBoolean("isWaitingOtp", defaultWaiting)
+                                isWaitingOtp = obj.optBoolean("isWaitingOtp", defaultWaiting),
+                                liveStatus = parsedLive
                             )
                         )
                     }
@@ -792,7 +984,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cancelPollingJobs(tabId)
                         val cleanOtp = res.data.otp.trim()
                         val displayNum = res.data.number.ifBlank { "+${number.removePrefix("+")}" }
-                        var updatedHistory: List<CreatedAccountRecord>? = null
+                        var updatedCreatedList: List<CreatedAccountRecord>? = null
+                        var updatedSavedHistoryList: List<CreatedAccountRecord>? = null
                         _uiState.update { state ->
                             val updatedTabs = state.webTabs.map {
                                 if (it.tabId == tabId) {
@@ -821,17 +1014,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                             }
                             if (updatedCreated != state.createdAccounts) {
-                                updatedHistory = updatedCreated
+                                updatedCreatedList = updatedCreated
+                            }
+                            val updatedSaved = state.savedHistory.map { rec ->
+                                val recDigits = rec.number.filter { it.isDigit() }
+                                val matches = rec.tabId == tabId || (targetDigits.isNotBlank() && recDigits == targetDigits)
+                                if (matches) {
+                                    rec.copy(otp = cleanOtp, isWaitingOtp = false)
+                                } else {
+                                    rec
+                                }
+                            }
+                            if (updatedSaved != state.savedHistory) {
+                                updatedSavedHistoryList = updatedSaved
                             }
                             state.copy(
                                 webTabs = updatedTabs,
                                 createdAccounts = updatedCreated,
+                                savedHistory = updatedSaved,
                                 snackbarMessage = if (cleanOtp.isNotBlank()) "OTP: $cleanOtp ($displayNum)" else state.snackbarMessage
                             )
                         }
-                        updatedHistory?.let { list ->
+                        updatedCreatedList?.let { list ->
                             viewModelScope.launch {
                                 prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(list))
+                            }
+                        }
+                        updatedSavedHistoryList?.let { list ->
+                            viewModelScope.launch {
+                                prefsRepo.saveSavedHistoryJson(encodeCreatedAccounts(list))
                             }
                         }
                         if (cleanOtp.isNotBlank()) {
@@ -868,7 +1079,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun finishOtpPollingWithoutCode(tabId: Int, number: String, failMsg: String) {
-        var updatedHistory: List<CreatedAccountRecord>? = null
+        var updatedCreatedList: List<CreatedAccountRecord>? = null
+        var updatedSavedHistoryList: List<CreatedAccountRecord>? = null
         _uiState.update { state ->
             val updatedTabs = state.webTabs.map {
                 if (it.tabId == tabId) {
@@ -898,13 +1110,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (updatedCreated != state.createdAccounts) {
-                updatedHistory = updatedCreated
+                updatedCreatedList = updatedCreated
             }
-            state.copy(webTabs = updatedTabs, createdAccounts = updatedCreated)
+            val updatedSaved = state.savedHistory.map { rec ->
+                val recDigits = rec.number.filter { it.isDigit() }
+                val matches = rec.tabId == tabId || (targetDigits.isNotBlank() && recDigits == targetDigits)
+                if (matches && rec.otp.isBlank()) {
+                    rec.copy(isWaitingOtp = false)
+                } else {
+                    rec
+                }
+            }
+            if (updatedSaved != state.savedHistory) {
+                updatedSavedHistoryList = updatedSaved
+            }
+            state.copy(webTabs = updatedTabs, createdAccounts = updatedCreated, savedHistory = updatedSaved)
         }
-        updatedHistory?.let { list ->
+        updatedCreatedList?.let { list ->
             viewModelScope.launch {
                 prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(list))
+            }
+        }
+        updatedSavedHistoryList?.let { list ->
+            viewModelScope.launch {
+                prefsRepo.saveSavedHistoryJson(encodeCreatedAccounts(list))
             }
         }
     }

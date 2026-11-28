@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">RC TOOLS V2</string>
     <string name="nav_home">Home</string>
+    <string name="nav_history">History</string>
     <string name="nav_web">View</string>
     <string name="nav_ranges">Ranges</string>
     <string name="nav_otp_api">OTP &amp; API</string>

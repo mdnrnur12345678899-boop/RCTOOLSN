@@ -30,9 +30,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.SignalCellularAlt
@@ -73,7 +75,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.security.TamperGuard
 import com.example.ui.components.HiddenWebViewHost
+import com.example.ui.components.LiveCheckWebDialog
 import com.example.ui.components.handleWebViewCommand
+import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveRangesScreen
 import com.example.ui.screens.OtpHistorySettingsScreen
@@ -152,6 +156,7 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
 
     val navItems = listOf(
         Triple(AppDestination.HOME, stringResource(R.string.nav_home), Pair(Icons.Filled.Home, Icons.Outlined.Home)),
+        Triple(AppDestination.HISTORY, stringResource(R.string.nav_history), Pair(Icons.Filled.History, Icons.Outlined.History)),
         Triple(AppDestination.RANGES, stringResource(R.string.nav_ranges), Pair(Icons.Filled.SignalCellularAlt, Icons.Outlined.SignalCellularAlt)),
         Triple(AppDestination.OTP_API, stringResource(R.string.nav_otp_api), Pair(Icons.Filled.Key, Icons.Outlined.Key))
     )
@@ -161,13 +166,6 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
         latestUiState.webTabs.firstOrNull { it.tabId == id }
     }
     val getLivePassword: () -> String = { latestUiState.inputPassword }
-
-    val visibleHomeTabId = if (uiState.currentDestination == AppDestination.HOME && uiState.showWebViews) {
-        uiState.activeTab?.tabId
-    } else null
-    val hiddenBackgroundTabs = remember(uiState.webTabs, visibleHomeTabId) {
-        uiState.webTabs.filter { it.tabId != visibleHomeTabId }
-    }
 
     LaunchedEffect(uiState.webTabs) {
         val activeIds = uiState.webTabs.map { it.tabId }.toSet()
@@ -182,9 +180,9 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (uiState.currentDestination != AppDestination.WEB && hiddenBackgroundTabs.isNotEmpty()) {
+        if (uiState.currentDestination != AppDestination.WEB && uiState.webTabs.isNotEmpty()) {
             HiddenWebViewHost(
-                webTabs = hiddenBackgroundTabs,
+                webTabs = uiState.webTabs,
                 getLiveTabSession = getLiveTabSession,
                 getLivePassword = getLivePassword,
                 webViewPool = webViewPool,
@@ -224,7 +222,8 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                                         selectedIcon = icons.first,
                                         unselectedIcon = icons.second,
                                         label = label,
-                                        webCount = uiState.webTabs.size
+                                        webCount = uiState.webTabs.size,
+                                        historyCount = uiState.savedHistory.size
                                     )
                                 },
                                 label = { Text(label) },
@@ -254,7 +253,8 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                                         selectedIcon = icons.first,
                                         unselectedIcon = icons.second,
                                         label = label,
-                                        webCount = uiState.webTabs.size
+                                        webCount = uiState.webTabs.size,
+                                        historyCount = uiState.savedHistory.size
                                     )
                                 },
                                 label = { Text(label) },
@@ -269,9 +269,6 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                         AppDestination.HOME -> {
                             HomeScreen(
                                 uiState = uiState,
-                                webViewPool = webViewPool,
-                                getLiveTabSession = getLiveTabSession,
-                                getLivePassword = getLivePassword,
                                 onWebCountTextChanged = viewModel::updateWebCountText,
                                 onWebCountSelected = viewModel::setWebCount,
                                 onRangeChanged = viewModel::updateInputRange,
@@ -285,17 +282,22 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                                 onOpenApiSettings = { viewModel.navigateTo(AppDestination.OTP_API) },
                                 onClearCreatedAccounts = viewModel::clearCreatedAccounts,
                                 onRetryOtp = viewModel::retryOtpForCreatedAccount,
+                                onSaveAccount = viewModel::saveAccountToHistory,
+                                onLiveCheckAccount = viewModel::openLiveCheckForSingle,
                                 onCloseTab = viewModel::closeWebTab,
-                                onSelectWebTab = viewModel::selectWebTab,
-                                onSetShowWebViews = viewModel::setShowWebViews,
-                                onUpdateTabWebState = viewModel::updateTabWebState,
-                                onAccountCreated = viewModel::onWebAccountCreated,
-                                onAccountFailed = viewModel::onWebAccountFailed,
-                                onInvalidNumber = viewModel::onWebInvalidNumber,
-                                onStepStatus = viewModel::onWebStepStatus,
-                                onIdentifySearchSubmitted = viewModel::onWebIdentifySearchSubmitted,
-                                onIdentifyFreshNumber = viewModel::onWebIdentifyFreshNumber,
-                                onIdentifyAccountFound = viewModel::onWebIdentifyAccountFound,
+                                onCopyMessage = viewModel::showSnackbar
+                            )
+                        }
+
+                        AppDestination.HISTORY -> {
+                            HistoryScreen(
+                                uiState = uiState,
+                                onLiveCheckAll = viewModel::openLiveCheckForAllHistory,
+                                onLiveCheckSingle = viewModel::openLiveCheckForSingle,
+                                onDeleteItem = viewModel::deleteHistoryItem,
+                                onDeleteAll = viewModel::clearAllSavedHistory,
+                                onRetryOtp = viewModel::retryOtpForCreatedAccount,
+                                onNavigateBackToHome = { viewModel.navigateTo(AppDestination.HOME) },
                                 onCopyMessage = viewModel::showSnackbar
                             )
                         }
@@ -374,6 +376,19 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                 },
                 onDontShowAgain = viewModel::dontShowTelegramDialogAgain,
                 onClose = viewModel::dismissTelegramDialog
+            )
+        }
+
+        if (uiState.liveCheckDialogOpen) {
+            LiveCheckWebDialog(
+                targetUids = uiState.liveCheckTargetUids,
+                liveUids = uiState.liveCheckLiveUids,
+                dieUids = uiState.liveCheckDieUids,
+                statusText = uiState.liveCheckStatusText,
+                isChecking = uiState.isLiveChecking,
+                onStatusUpdate = viewModel::onLiveCheckStatusText,
+                onResultUpdate = viewModel::onLiveCheckProgress,
+                onDismiss = viewModel::closeLiveCheckDialog
             )
         }
     }
@@ -498,13 +513,19 @@ private fun NavItemIcon(
     selectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
     unselectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    webCount: Int
+    webCount: Int,
+    historyCount: Int = 0
 ) {
     val icon = if (selected) selectedIcon else unselectedIcon
-    if (dest == AppDestination.WEB && webCount > 0) {
+    val badgeCount = when (dest) {
+        AppDestination.WEB -> webCount
+        AppDestination.HISTORY -> historyCount
+        else -> 0
+    }
+    if (badgeCount > 0) {
         BadgedBox(
             badge = {
-                Badge { Text(webCount.toString()) }
+                Badge { Text(badgeCount.toString()) }
             }
         ) {
             Icon(imageVector = icon, contentDescription = label)
