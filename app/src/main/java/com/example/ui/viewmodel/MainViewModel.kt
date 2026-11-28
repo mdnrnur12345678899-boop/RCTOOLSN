@@ -179,7 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val id = nextTabId++
             WebTabSession(
                 tabId = id,
-                label = "Web $index",
+                label = "#$index",
                 url = UserPrefs.TARGET_FACEBOOK_URL,
                 pageTitle = "limited.facebook.com/reg/"
             )
@@ -225,7 +225,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val id = nextTabId++
         val newTab = WebTabSession(
             tabId = id,
-            label = "Web ${current.size + 1}",
+            label = "#${current.size + 1}",
             url = UserPrefs.TARGET_FACEBOOK_URL,
             pageTitle = "limited.facebook.com"
         )

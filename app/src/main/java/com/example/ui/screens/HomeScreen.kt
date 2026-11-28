@@ -31,12 +31,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
@@ -70,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -143,19 +147,6 @@ fun HomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 0. Top Created Account Cards (successfully created)
-            if (uiState.createdAccounts.isNotEmpty()) {
-                item {
-                    TopCreatedAccountsSection(
-                        createdAccounts = uiState.createdAccounts,
-                        onClearCreated = onClearCreatedAccounts,
-                        onCopyRecord = { formatted ->
-                            clipboard.setText(AnnotatedString(formatted))
-                            onCopyMessage("Account details copied")
-                        }
-                    )
-                }
-            }
 
         // 1. Compact Hero Balance & Connection Header
         item {
@@ -358,7 +349,7 @@ fun HomeScreen(
                         OutlinedTextField(
                             value = uiState.webCountText,
                             onValueChange = onWebCountTextChanged,
-                            label = { Text("Web") },
+                            label = { Text("Count") },
                             modifier = Modifier
                                 .width(78.dp)
                                 .testTag("web_count_input"),
@@ -548,7 +539,7 @@ fun HomeScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Auto-request number per web",
+                                text = "Auto-request number",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -560,7 +551,7 @@ fun HomeScreen(
                         )
                     }
 
-                    // Create Account Button (opens limited.facebook.com/reg/ directly below!)
+                    // Create Account Button
                     Button(
                         onClick = onCreateAccountClick,
                         modifier = Modifier
@@ -580,11 +571,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (uiState.parsedWebCount == 1) {
-                                "${stringResource(R.string.create_account)} (1 Web)"
-                            } else {
-                                "${stringResource(R.string.create_account)} (${uiState.parsedWebCount} Webs)"
-                            },
+                            text = "${stringResource(R.string.create_account)} (${uiState.parsedWebCount})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -603,7 +590,21 @@ fun HomeScreen(
                 }
             }
 
-            // 4. Visible WebView Section when user selects "View"
+            // 4. Successfully Created Accounts BELOW Create Account (with separate copy for UID, Number, Pass, Cookie)
+            if (uiState.createdAccounts.isNotEmpty()) {
+                item {
+                    CreatedAccountsSection(
+                        createdAccounts = uiState.createdAccounts,
+                        onClearCreated = onClearCreatedAccounts,
+                        onCopyValue = { label, value ->
+                            clipboard.setText(AnnotatedString(value))
+                            onCopyMessage("$label copied")
+                        }
+                    )
+                }
+            }
+
+            // 5. Visible Preview Section when user selects "View"
             if (uiState.showWebViews && uiState.webTabs.isNotEmpty()) {
                 item {
                     VisibleWebPreviewSection(
@@ -651,7 +652,7 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Visibility,
-                            contentDescription = "View webs",
+                            contentDescription = "View",
                             tint = if (uiState.showWebViews) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
@@ -679,7 +680,7 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.VisibilityOff,
-                            contentDescription = "Hide webs",
+                            contentDescription = "Hide",
                             tint = if (!uiState.showWebViews) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
@@ -697,19 +698,19 @@ fun HomeScreen(
 }
 
 @Composable
-private fun TopCreatedAccountsSection(
+private fun CreatedAccountsSection(
     createdAccounts: List<CreatedAccountRecord>,
     onClearCreated: () -> Unit,
-    onCopyRecord: (String) -> Unit
+    onCopyValue: (label: String, value: String) -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 720.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         createdAccounts.forEachIndexed { index, record ->
-            val formattedText = buildString {
+            val allText = buildString {
                 appendLine("Number : ${record.number}")
                 appendLine("C_user: ${record.cUser}")
                 appendLine("cookie: ${record.cookie}")
@@ -719,55 +720,91 @@ private fun TopCreatedAccountsSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("created_account_card_${record.cUser}"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                    MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        )
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Header: "successfully created" badge + Copy All + Clear
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = "Successfully created",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "successfully created",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = { onCopyRecord(formattedText) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = "Copy account",
-                                    modifier = Modifier.size(14.dp)
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Successfully created",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Copy", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = "successfully created",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onCopyValue("Account details", allText) }
+                                    .testTag("copy_all_${record.cUser}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy all",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Copy All",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
                             }
                             if (index == 0) {
                                 TextButton(
                                     onClick = onClearCreated,
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = "Clear",
@@ -779,11 +816,126 @@ private fun TopCreatedAccountsSection(
                         }
                     }
 
+                    // Individual copyable rows: UID, Number, Pass, Cookie
+                    CopyableFieldRow(
+                        label = "UID",
+                        value = record.cUser,
+                        icon = Icons.Filled.Badge,
+                        accent = MaterialTheme.colorScheme.primary,
+                        tag = "copy_uid_${record.cUser}",
+                        onCopy = { onCopyValue("UID", record.cUser) }
+                    )
+                    CopyableFieldRow(
+                        label = "Number",
+                        value = record.number.ifBlank { "-" },
+                        icon = Icons.Filled.PhoneAndroid,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        tag = "copy_number_${record.cUser}",
+                        onCopy = { onCopyValue("Number", record.number) }
+                    )
+                    CopyableFieldRow(
+                        label = "Pass",
+                        value = record.password.ifBlank { "-" },
+                        icon = Icons.Filled.Lock,
+                        accent = MaterialTheme.colorScheme.tertiary,
+                        tag = "copy_pass_${record.cUser}",
+                        onCopy = { onCopyValue("Password", record.password) }
+                    )
+                    CopyableFieldRow(
+                        label = "Cookie",
+                        value = record.cookie,
+                        icon = Icons.Filled.Cookie,
+                        accent = MaterialTheme.colorScheme.primary,
+                        tag = "copy_cookie_${record.cUser}",
+                        onCopy = { onCopyValue("Cookie", record.cookie) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CopyableFieldRow(
+    label: String,
+    value: String,
+    icon: ImageVector,
+    accent: Color,
+    tag: String,
+    onCopy: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = value.isNotBlank() && value != "-", onClick = onCopy)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                color = accent.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = accent,
+                        modifier = Modifier.size(13.dp)
+                    )
                     Text(
-                        text = formattedText,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                }
+            }
+
+            Text(
+                text = value,
+                fontFamily = JetBrainsMonoFontFamily,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = "Copy $label",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Copy",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -827,7 +979,7 @@ private fun SerialProcessingSection(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "$serialNum. ${tab.label} • Failed",
+                            text = "$serialNum. Failed",
                             fontFamily = JetBrainsMonoFontFamily,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -870,7 +1022,7 @@ private fun SerialProcessingSection(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "$serialNum. ${tab.label} • Processing...",
+                            text = "$serialNum. Processing...",
                             fontFamily = JetBrainsMonoFontFamily,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
