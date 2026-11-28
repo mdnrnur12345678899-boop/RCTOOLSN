@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
@@ -46,7 +48,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -61,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -75,6 +77,7 @@ import com.example.data.local.UserPrefs
 import com.example.ui.components.createConfiguredWebView
 import com.example.ui.components.handleWebViewCommand
 import com.example.ui.state.MainUiState
+import com.example.ui.state.WebAccountOutcome
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.WebViewCommand
 import kotlinx.coroutines.flow.SharedFlow
@@ -98,6 +101,8 @@ fun WebWorkspaceScreen(
         canGoBack: Boolean?,
         canGoForward: Boolean?
     ) -> Unit,
+    onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
+    onAccountFailed: (tabId: Int, reason: String) -> Unit,
     onGoBack: (Int) -> Unit,
     onGoForward: (Int) -> Unit,
     onReload: (Int) -> Unit,
@@ -123,13 +128,6 @@ fun WebWorkspaceScreen(
             currentWebView.goBack()
         } else {
             onNavigateBackToHome()
-        }
-    }
-
-    // Listen to ViewModel WebView commands
-    LaunchedEffect(webCommands) {
-        webCommands.collect { cmd ->
-            handleWebViewCommand(cmd, webViewPool, clipboard, onCopyMessage)
         }
     }
 
@@ -328,7 +326,7 @@ fun WebWorkspaceScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = activeTab.url.removePrefix("https://"),
+                                text = "Hidden Active Session",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 maxLines = 1,
@@ -572,13 +570,86 @@ fun WebWorkspaceScreen(
                         }
                     }
 
-                    if (activeTab.isLoadingPage && activeTab.progress in 1..99) {
-                        LinearProgressIndicator(
-                            progress = { activeTab.progress / 100f },
+                    if (activeTab.accountOutcome == WebAccountOutcome.SUCCESS && activeTab.createdRecord != null) {
+                        val rec = activeTab.createdRecord
+                        val formattedText = buildString {
+                            appendLine("Number : ${rec.number}")
+                            appendLine("C_user: ${rec.cUser}")
+                            appendLine("cookie: ${rec.cookie}")
+                            append("pass: ${rec.password}")
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(2.dp)
-                        )
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "successfully created",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(formattedText))
+                                            onCopyMessage("Account details copied")
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = "Copy account",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = formattedText,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    } else if (activeTab.accountOutcome == WebAccountOutcome.FAILED) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = "Failed",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Failed — ${activeTab.failureReason ?: "Sorry, something went wrong"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -594,11 +665,13 @@ fun WebWorkspaceScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .background(Color.Black)
             ) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         FrameLayout(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -614,10 +687,14 @@ fun WebWorkspaceScreen(
                                 initialUrl = activeTab.url,
                                 getAllocatedPhone = { latestPhone },
                                 getPassword = { latestPassword },
+                                onAccountCreated = onAccountCreated,
+                                onAccountFailed = onAccountFailed,
                                 onUpdateState = onUpdateTabWebState
                             )
                         }
-                        if (container.childCount != 1 || container.getChildAt(0) !== webView) {
+                        val hasWeb = container.childCount >= 1 && container.getChildAt(0) === webView
+                        val hasCover = container.childCount == 2 && container.getChildAt(1).tag == "black_cover"
+                        if (!hasWeb || !hasCover) {
                             (webView.parent as? ViewGroup)?.removeView(webView)
                             container.removeAllViews()
                             container.addView(
@@ -627,8 +704,28 @@ fun WebWorkspaceScreen(
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
                             )
+                            container.addView(
+                                android.view.View(context).apply {
+                                    tag = "black_cover"
+                                    setBackgroundColor(android.graphics.Color.BLACK)
+                                },
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
                         }
                     }
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
                 )
             }
         }

@@ -24,6 +24,20 @@ enum class RangesSubTab {
     LIVE_FEED
 }
 
+enum class WebAccountOutcome {
+    IN_PROGRESS,
+    SUCCESS,
+    FAILED
+}
+
+data class CreatedAccountRecord(
+    val tabId: Int,
+    val number: String,
+    val cUser: String,
+    val cookie: String,
+    val password: String
+)
+
 data class WebTabSession(
     val tabId: Int,
     val label: String,
@@ -39,7 +53,11 @@ data class WebTabSession(
     val pollElapsedSeconds: Int = 0,
     val receivedOtp: OtpData? = null,
     val statusMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val accountOutcome: WebAccountOutcome = WebAccountOutcome.IN_PROGRESS,
+    val createdRecord: CreatedAccountRecord? = null,
+    val failureReason: String? = null,
+    val invalidNumberRetries: Int = 0
 )
 
 data class MainUiState(
@@ -61,6 +79,8 @@ data class MainUiState(
     // Web Workspace (1..5 tabs)
     val webTabs: List<WebTabSession> = emptyList(),
     val activeTabId: Int? = null,
+    val createdAccounts: List<CreatedAccountRecord> = emptyList(),
+    val showWebViews: Boolean = false,
     // Ranges & Feed
     val selectedRangesTab: RangesSubTab = RangesSubTab.LIVE_FB,
     val liveRanges: List<RangeInfo> = emptyList(),
