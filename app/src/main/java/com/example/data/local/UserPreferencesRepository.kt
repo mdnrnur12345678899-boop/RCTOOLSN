@@ -19,7 +19,9 @@ data class UserPrefs(
     val webCount: Int = 1,
     val inputRange: String = "",
     val inputPassword: String = "",
-    val autoRequestNumber: Boolean = true
+    val autoRequestNumber: Boolean = true,
+    val createdAccountsJson: String = "",
+    val hideTelegramDialog: Boolean = false
 ) {
     companion object {
         const val DEFAULT_BASE_URL = "https://sidbuyermukter-rc-iasin.4h4.zero-bot.org/api/v1"
@@ -31,21 +33,35 @@ data class UserPrefs(
 class UserPreferencesRepository(private val context: Context) {
 
     private object Keys {
+        val API_KEY = stringPreferencesKey("api_key")
         val WEB_COUNT = intPreferencesKey("web_count")
         val INPUT_RANGE = stringPreferencesKey("input_range")
         val INPUT_PASSWORD = stringPreferencesKey("input_password")
         val AUTO_REQUEST_NUMBER = booleanPreferencesKey("auto_request_number")
+        val CREATED_ACCOUNTS_JSON = stringPreferencesKey("created_accounts_json")
+        val HIDE_TELEGRAM_DIALOG = booleanPreferencesKey("hide_telegram_dialog")
     }
 
     val userPrefsFlow: Flow<UserPrefs> = context.dataStore.data.map { prefs ->
+        val resolvedApiKey = if (prefs.contains(Keys.API_KEY)) {
+            prefs[Keys.API_KEY].orEmpty()
+        } else {
+            UserPrefs.DEFAULT_API_KEY
+        }
         UserPrefs(
-            apiKey = UserPrefs.DEFAULT_API_KEY,
+            apiKey = resolvedApiKey,
             baseUrl = UserPrefs.DEFAULT_BASE_URL,
             webCount = (prefs[Keys.WEB_COUNT] ?: 1).coerceIn(1, 5),
             inputRange = prefs[Keys.INPUT_RANGE] ?: "",
             inputPassword = prefs[Keys.INPUT_PASSWORD] ?: "",
-            autoRequestNumber = prefs[Keys.AUTO_REQUEST_NUMBER] ?: true
+            autoRequestNumber = prefs[Keys.AUTO_REQUEST_NUMBER] ?: true,
+            createdAccountsJson = prefs[Keys.CREATED_ACCOUNTS_JSON] ?: "",
+            hideTelegramDialog = prefs[Keys.HIDE_TELEGRAM_DIALOG] ?: false
         )
+    }
+
+    suspend fun saveApiKey(apiKey: String) {
+        context.dataStore.edit { it[Keys.API_KEY] = apiKey.trim() }
     }
 
     suspend fun saveWebCount(count: Int) {
@@ -62,5 +78,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun saveAutoRequestNumber(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_REQUEST_NUMBER] = enabled }
+    }
+
+    suspend fun saveCreatedAccountsJson(json: String) {
+        context.dataStore.edit { it[Keys.CREATED_ACCOUNTS_JSON] = json }
+    }
+
+    suspend fun saveHideTelegramDialog(hide: Boolean) {
+        context.dataStore.edit { it[Keys.HIDE_TELEGRAM_DIALOG] = hide }
     }
 }

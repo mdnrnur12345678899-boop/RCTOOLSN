@@ -1,19 +1,35 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.SignalCellularAlt
@@ -22,30 +38,40 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.security.TamperGuard
 import com.example.ui.components.HiddenWebViewHost
 import com.example.ui.components.handleWebViewCommand
 import com.example.ui.screens.HomeScreen
@@ -53,11 +79,13 @@ import com.example.ui.screens.LiveRangesScreen
 import com.example.ui.screens.OtpHistorySettingsScreen
 import com.example.ui.screens.WebWorkspaceScreen
 import com.example.ui.state.AppDestination
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RCHubTheme
 import com.example.ui.viewmodel.MainViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        TamperGuard.verifyOrCrash(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
@@ -66,6 +94,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        TamperGuard.verifyOrCrash(this)
+    }
 }
 
 @Composable
@@ -73,7 +106,24 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val webViewPool = remember { mutableStateMapOf<Int, WebView>() }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -106,23 +156,17 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
         Triple(AppDestination.OTP_API, stringResource(R.string.nav_otp_api), Pair(Icons.Filled.Key, Icons.Outlined.Key))
     )
 
-    val visibleHomeTabId = if (uiState.showWebViews && uiState.currentDestination == AppDestination.HOME) {
-        uiState.activeTab?.tabId
-    } else {
-        null
-    }
-    val hiddenBackgroundTabs = uiState.webTabs.filter { it.tabId != visibleHomeTabId }
-
     Box(modifier = Modifier.fillMaxSize()) {
-        if (uiState.currentDestination != AppDestination.WEB && hiddenBackgroundTabs.isNotEmpty()) {
+        if (uiState.currentDestination != AppDestination.WEB && uiState.webTabs.isNotEmpty()) {
             HiddenWebViewHost(
-                webTabs = hiddenBackgroundTabs,
+                webTabs = uiState.webTabs,
                 password = uiState.inputPassword,
                 webViewPool = webViewPool,
                 onUpdateTabWebState = viewModel::updateTabWebState,
                 onAccountCreated = viewModel::onWebAccountCreated,
                 onAccountFailed = viewModel::onWebAccountFailed,
-                onInvalidNumber = viewModel::onWebInvalidNumber
+                onInvalidNumber = viewModel::onWebInvalidNumber,
+                onStepStatus = viewModel::onWebStepStatus
             )
         }
 
@@ -196,7 +240,6 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                         AppDestination.HOME -> {
                             HomeScreen(
                                 uiState = uiState,
-                                webViewPool = webViewPool,
                                 onWebCountTextChanged = viewModel::updateWebCountText,
                                 onWebCountSelected = viewModel::setWebCount,
                                 onRangeChanged = viewModel::updateInputRange,
@@ -208,13 +251,8 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                                 onOpenRanges = { viewModel.navigateTo(AppDestination.RANGES) },
                                 onOpenApiSettings = { viewModel.navigateTo(AppDestination.OTP_API) },
                                 onClearCreatedAccounts = viewModel::clearCreatedAccounts,
+                                onRetryOtp = viewModel::retryOtpForCreatedAccount,
                                 onCloseTab = viewModel::closeWebTab,
-                                onSelectWebTab = viewModel::selectWebTab,
-                                onSetShowWebViews = viewModel::setShowWebViews,
-                                onUpdateTabWebState = viewModel::updateTabWebState,
-                                onAccountCreated = viewModel::onWebAccountCreated,
-                                onAccountFailed = viewModel::onWebAccountFailed,
-                                onInvalidNumber = viewModel::onWebInvalidNumber,
                                 onCopyMessage = viewModel::showSnackbar
                             )
                         }
@@ -261,6 +299,7 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                         AppDestination.OTP_API -> {
                             OtpHistorySettingsScreen(
                                 uiState = uiState,
+                                onSaveApiKey = viewModel::updateApiKey,
                                 onRefreshHistory = viewModel::loadOtpHistory,
                                 onNavigateBackToHome = { viewModel.navigateTo(AppDestination.HOME) },
                                 onCopyMessage = viewModel::showSnackbar
@@ -270,6 +309,133 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                 }
             }
         }
+            }
+        }
+
+        if (uiState.showTelegramJoinDialog) {
+            TelegramChannelDialog(
+                onJoin = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/rciasin"))
+                    runCatching { context.startActivity(intent) }
+                        .onFailure {
+                            viewModel.showSnackbar("Open Telegram & join @rciasin")
+                        }
+                    viewModel.dismissTelegramDialog()
+                },
+                onDontShowAgain = viewModel::dontShowTelegramDialogAgain,
+                onClose = viewModel::dismissTelegramDialog
+            )
+        }
+    }
+}
+
+@Composable
+private fun TelegramChannelDialog(
+    onJoin: () -> Unit,
+    onDontShowAgain: () -> Unit,
+    onClose: () -> Unit
+) {
+    Dialog(onDismissRequest = onClose) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Telegram Channel",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(14.dp)
+                            .size(28.dp)
+                    )
+                }
+
+                Text(
+                    text = "Main Telegram Channel",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = "@rciasin",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+
+                Text(
+                    text = "আমাদের এই Main Channel (@rciasin)-এ জয়েন করুন। আপডেট, সাপোর্ট ও নতুন রিলিজ এখানে পাবেন।",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                Button(
+                    onClick = onJoin,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("join_telegram_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Join @rciasin", fontWeight = FontWeight.Bold)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDontShowAgain,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("telegram_dont_show_again_button")
+                    ) {
+                        Text(
+                            text = "Don't show again",
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    TextButton(
+                        onClick = onClose,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("telegram_close_button")
+                    ) {
+                        Text(
+                            text = "Close",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
             }
         }
     }

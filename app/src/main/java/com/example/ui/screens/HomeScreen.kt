@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.view.ViewGroup
-import android.webkit.WebView
-import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -40,6 +37,7 @@ import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
@@ -66,7 +64,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,7 +73,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -88,9 +84,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
-import com.example.ui.components.createConfiguredWebView
 import com.example.ui.state.CreatedAccountRecord
 import com.example.ui.state.MainUiState
 import com.example.ui.state.WebAccountOutcome
@@ -101,7 +95,6 @@ import java.util.Locale
 @Composable
 fun HomeScreen(
     uiState: MainUiState,
-    webViewPool: MutableMap<Int, WebView>,
     onWebCountTextChanged: (String) -> Unit,
     onWebCountSelected: (Int) -> Unit,
     onRangeChanged: (String) -> Unit,
@@ -113,21 +106,8 @@ fun HomeScreen(
     onOpenRanges: () -> Unit,
     onOpenApiSettings: () -> Unit,
     onClearCreatedAccounts: () -> Unit,
+    onRetryOtp: (String) -> Unit,
     onCloseTab: (Int) -> Unit,
-    onSelectWebTab: (Int) -> Unit,
-    onSetShowWebViews: (Boolean) -> Unit,
-    onUpdateTabWebState: (
-        tabId: Int,
-        url: String?,
-        title: String?,
-        progress: Int?,
-        isLoading: Boolean?,
-        canGoBack: Boolean?,
-        canGoForward: Boolean?
-    ) -> Unit,
-    onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
-    onAccountFailed: (tabId: Int, reason: String) -> Unit,
-    onInvalidNumber: (tabId: Int, reason: String) -> Unit,
     onCopyMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -139,14 +119,13 @@ fun HomeScreen(
         it.accountOutcome != WebAccountOutcome.SUCCESS
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 76.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
 
         // 1. Compact Hero Balance & Connection Header
         item {
@@ -184,8 +163,16 @@ fun HomeScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.app_icon_art),
+                                contentDescription = stringResource(R.string.app_name),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
                             Text(
                                 text = stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.titleLarge,
@@ -398,16 +385,18 @@ fun HomeScreen(
                     }
 
                     // Input Range + Input Password
+                    val rangeMissingError = uiState.setupErrorMessage != null && uiState.inputRange.isBlank()
                     OutlinedTextField(
                         value = uiState.inputRange,
                         onValueChange = onRangeChanged,
                         label = { Text(stringResource(R.string.input_range_label)) },
                         placeholder = { Text("e.g. 26134 or SLVN-ETH-3") },
+                        isError = rangeMissingError,
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Outlined.SignalCellularAlt,
                                 contentDescription = "Range icon",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = if (rangeMissingError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                             )
                         },
                         trailingIcon = {
@@ -465,16 +454,18 @@ fun HomeScreen(
                         }
                     }
 
+                    val passwordMissingError = uiState.setupErrorMessage != null && uiState.inputPassword.isBlank()
                     OutlinedTextField(
                         value = uiState.inputPassword,
                         onValueChange = onPasswordChanged,
                         label = { Text(stringResource(R.string.input_password_label)) },
                         placeholder = { Text("Enter account password") },
+                        isError = passwordMissingError,
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Filled.Lock,
                                 contentDescription = "Password icon",
-                                tint = MaterialTheme.colorScheme.secondary
+                                tint = if (passwordMissingError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
                             )
                         },
                         trailingIcon = {
@@ -551,6 +542,36 @@ fun HomeScreen(
                         )
                     }
 
+                    AnimatedVisibility(visible = uiState.setupErrorMessage != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setup_error_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = stringResource(R.string.setup_incomplete_warning),
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = uiState.setupErrorMessage ?: stringResource(R.string.setup_incomplete_warning),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+
                     // Create Account Button
                     Button(
                         onClick = onCreateAccountClick,
@@ -590,12 +611,13 @@ fun HomeScreen(
                 }
             }
 
-            // 4. Successfully Created Accounts BELOW Create Account (with separate copy for UID, Number, Pass, Cookie)
+            // 4. Successfully Created Accounts BELOW Create Account (with separate copy for UID, Number, Pass, Cookie, OTP)
             if (uiState.createdAccounts.isNotEmpty()) {
                 item {
                     CreatedAccountsSection(
                         createdAccounts = uiState.createdAccounts,
                         onClearCreated = onClearCreatedAccounts,
+                        onRetryOtp = onRetryOtp,
                         onCopyValue = { label, value ->
                             clipboard.setText(AnnotatedString(value))
                             onCopyMessage("$label copied")
@@ -603,97 +625,6 @@ fun HomeScreen(
                     )
                 }
             }
-
-            // 5. Visible Preview Section when user selects "View"
-            if (uiState.showWebViews && uiState.webTabs.isNotEmpty()) {
-                item {
-                    VisibleWebPreviewSection(
-                        webTabs = uiState.webTabs,
-                        activeTab = uiState.activeTab ?: uiState.webTabs.first(),
-                        password = uiState.inputPassword,
-                        webViewPool = webViewPool,
-                        onSelectTab = onSelectWebTab,
-                        onUpdateTabWebState = onUpdateTabWebState,
-                        onAccountCreated = onAccountCreated,
-                        onAccountFailed = onAccountFailed,
-                        onInvalidNumber = onInvalidNumber
-                    )
-                }
-            }
-        }
-
-        // Bottom-right corner View / Hide option
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 6.dp,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 14.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    color = if (uiState.showWebViews) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSetShowWebViews(true) }
-                        .testTag("view_webs_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Visibility,
-                            contentDescription = "View",
-                            tint = if (uiState.showWebViews) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "View",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (uiState.showWebViews) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Surface(
-                    color = if (!uiState.showWebViews) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSetShowWebViews(false) }
-                        .testTag("hide_webs_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.VisibilityOff,
-                            contentDescription = "Hide",
-                            tint = if (!uiState.showWebViews) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Hide",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (!uiState.showWebViews) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -701,6 +632,7 @@ fun HomeScreen(
 private fun CreatedAccountsSection(
     createdAccounts: List<CreatedAccountRecord>,
     onClearCreated: () -> Unit,
+    onRetryOtp: (String) -> Unit,
     onCopyValue: (label: String, value: String) -> Unit
 ) {
     Column(
@@ -714,7 +646,8 @@ private fun CreatedAccountsSection(
                 appendLine("Number : ${record.number}")
                 appendLine("C_user: ${record.cUser}")
                 appendLine("cookie: ${record.cookie}")
-                append("pass: ${record.password}")
+                appendLine("pass: ${record.password}")
+                append("otp: ${record.otp.ifBlank { "Waiting..." }}")
             }
             Card(
                 modifier = Modifier
@@ -816,7 +749,7 @@ private fun CreatedAccountsSection(
                         }
                     }
 
-                    // Individual copyable rows: UID, Number, Pass, Cookie
+                    // Individual copyable rows: UID, Number, Pass, Cookie, OTP
                     CopyableFieldRow(
                         label = "UID",
                         value = record.cUser,
@@ -849,6 +782,171 @@ private fun CreatedAccountsSection(
                         tag = "copy_cookie_${record.cUser}",
                         onCopy = { onCopyValue("Cookie", record.cookie) }
                     )
+                    OtpStatusRow(
+                        otp = record.otp,
+                        isWaiting = record.isWaitingOtp,
+                        canRetry = record.number.isNotBlank(),
+                        tag = "copy_otp_${record.cUser}",
+                        onCopy = { onCopyValue("OTP", record.otp) },
+                        onRetry = { onRetryOtp(record.cUser) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtpStatusRow(
+    otp: String,
+    isWaiting: Boolean,
+    canRetry: Boolean,
+    tag: String,
+    onCopy: () -> Unit,
+    onRetry: () -> Unit
+) {
+    val hasOtp = otp.isNotBlank()
+    val accent = if (hasOtp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+    Surface(
+        color = if (hasOtp) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+        },
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            1.dp,
+            if (hasOtp) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = hasOtp, onClick = onCopy)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                color = accent.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Pin,
+                        contentDescription = "OTP",
+                        tint = accent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "OTP",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                }
+            }
+
+            if (hasOtp) {
+                Text(
+                    text = otp,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = "Copy OTP",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Copy",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            } else if (isWaiting) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Waiting for OTP...",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                Text(
+                    text = "No OTP yet",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (canRetry) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onRetry)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Retry OTP",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Wait",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -978,16 +1076,24 @@ private fun SerialProcessingSection(
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
                         )
-                        Text(
-                            text = "$serialNum. Failed",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "$serialNum. Failed",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = tab.failureReason ?: "Something went wrong",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         IconButton(
                             onClick = { onCloseTab(tab.tabId) },
                             modifier = Modifier.size(28.dp)
@@ -1021,16 +1127,27 @@ private fun SerialProcessingSection(
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Text(
-                            text = "$serialNum. Processing...",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "$serialNum. Processing...",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val detail = tab.statusMessage?.takeIf { it.isNotBlank() }
+                            if (detail != null) {
+                                Text(
+                                    text = detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = { onCloseTab(tab.tabId) },
                             modifier = Modifier.size(28.dp)
@@ -1043,119 +1160,6 @@ private fun SerialProcessingSection(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VisibleWebPreviewSection(
-    webTabs: List<WebTabSession>,
-    activeTab: WebTabSession,
-    password: String,
-    webViewPool: MutableMap<Int, WebView>,
-    onSelectTab: (Int) -> Unit,
-    onUpdateTabWebState: (
-        tabId: Int,
-        url: String?,
-        title: String?,
-        progress: Int?,
-        isLoading: Boolean?,
-        canGoBack: Boolean?,
-        canGoForward: Boolean?
-    ) -> Unit,
-    onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
-    onAccountFailed: (tabId: Int, reason: String) -> Unit,
-    onInvalidNumber: (tabId: Int, reason: String) -> Unit
-) {
-    val context = LocalContext.current
-    val latestPhone by rememberUpdatedState(
-        activeTab.allocatedNumber?.let { it.fullNumber.ifBlank { "+${it.noPlusNumber}" } }
-    )
-    val latestPassword by rememberUpdatedState(password)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 720.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (webTabs.size > 1) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(webTabs, key = { it.tabId }) { tab ->
-                    val selected = tab.tabId == activeTab.tabId
-                    Surface(
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelectTab(tab.tabId) }
-                    ) {
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(480.dp)
-                .testTag("visible_web_card_${activeTab.tabId}"),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            androidx.compose.runtime.key(activeTab.tabId) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        FrameLayout(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    update = { container ->
-                        val webView = webViewPool.getOrPut(activeTab.tabId) {
-                            createConfiguredWebView(
-                                context = context,
-                                tabId = activeTab.tabId,
-                                initialUrl = activeTab.url,
-                                getAllocatedPhone = { latestPhone },
-                                getPassword = { latestPassword },
-                                onAccountCreated = onAccountCreated,
-                                onAccountFailed = onAccountFailed,
-                                onInvalidNumber = onInvalidNumber,
-                                onUpdateState = onUpdateTabWebState
-                            )
-                        }
-                        if (container.childCount != 1 || container.getChildAt(0) !== webView) {
-                            (webView.parent as? ViewGroup)?.removeView(webView)
-                            container.removeAllViews()
-                            container.addView(
-                                webView,
-                                FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                            )
-                        }
-                    }
-                )
             }
         }
     }

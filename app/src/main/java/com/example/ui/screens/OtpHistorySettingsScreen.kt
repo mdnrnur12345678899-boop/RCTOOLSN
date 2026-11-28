@@ -19,21 +19,30 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +58,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 @Composable
 fun OtpHistorySettingsScreen(
     uiState: MainUiState,
+    onSaveApiKey: (String) -> Unit,
     onRefreshHistory: () -> Unit,
     onNavigateBackToHome: () -> Unit,
     onCopyMessage: (String) -> Unit,
@@ -57,6 +67,11 @@ fun OtpHistorySettingsScreen(
     BackHandler { onNavigateBackToHome() }
 
     val clipboard = LocalClipboardManager.current
+    var apiKeyDraft by remember { mutableStateOf(uiState.apiKey) }
+
+    LaunchedEffect(uiState.apiKey) {
+        apiKeyDraft = uiState.apiKey
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -64,7 +79,7 @@ fun OtpHistorySettingsScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Permanent API & Base URL Info Card
+        // 1. Manual API Key & Base URL Card
         item {
             Card(
                 modifier = Modifier
@@ -88,7 +103,11 @@ fun OtpHistorySettingsScreen(
                             style = MaterialTheme.typography.titleLarge
                         )
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = if (uiState.apiKey.isNotBlank()) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer
+                            },
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Row(
@@ -99,51 +118,99 @@ fun OtpHistorySettingsScreen(
                                 Icon(
                                     imageVector = Icons.Filled.CheckCircle,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = if (uiState.apiKey.isNotBlank()) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.error
+                                    },
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = "Permanent & Locked",
+                                    text = if (uiState.apiKey.isNotBlank()) "Key Active" else "No API Key",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = if (uiState.apiKey.isNotBlank()) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    }
                                 )
                             }
                         }
                     }
 
-                    // Permanent API Key Display
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(imageVector = Icons.Filled.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Column {
-                                    Text(text = "API Key (X-RCHUB-KEY)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(text = UserPrefs.DEFAULT_API_KEY, fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                    // Manual API Key Input
+                    OutlinedTextField(
+                        value = apiKeyDraft,
+                        onValueChange = { apiKeyDraft = it },
+                        label = { Text("API Key (X-RCHUB-KEY)") },
+                        placeholder = { Text("Enter RCHUB API Key") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Key,
+                                contentDescription = "API Key",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        trailingIcon = {
+                            if (apiKeyDraft.isNotBlank()) {
+                                IconButton(onClick = {
+                                    clipboard.setText(AnnotatedString(apiKeyDraft))
+                                    onCopyMessage("API Key copied")
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy API Key",
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
-                            IconButton(onClick = {
-                                clipboard.setText(AnnotatedString(UserPrefs.DEFAULT_API_KEY))
-                                onCopyMessage("API Key copied")
-                            }) {
-                                Icon(imageVector = Icons.Filled.ContentCopy, contentDescription = "Copy API Key", modifier = Modifier.size(16.dp))
+                        },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("api_key_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onSaveApiKey(apiKeyDraft) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("save_api_key_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Save API Key",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save Key", fontWeight = FontWeight.Bold)
+                        }
+
+                        if (apiKeyDraft != UserPrefs.DEFAULT_API_KEY) {
+                            OutlinedButton(
+                                onClick = {
+                                    apiKeyDraft = UserPrefs.DEFAULT_API_KEY
+                                    onSaveApiKey(UserPrefs.DEFAULT_API_KEY)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("reset_default_api_key_button")
+                            ) {
+                                Text("Default")
                             }
                         }
                     }
 
-                    // Permanent Base URL Display
+                    // Base URL Display
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                         shape = RoundedCornerShape(12.dp)
@@ -162,7 +229,7 @@ fun OtpHistorySettingsScreen(
                             ) {
                                 Icon(imageVector = Icons.Filled.Link, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                                 Column {
-                                    Text(text = "Base URL (Permanent)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(text = "Base URL", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(text = UserPrefs.DEFAULT_BASE_URL, fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                                 }
                             }

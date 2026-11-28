@@ -7,6 +7,7 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.UserPrefs
 import com.example.data.model.RcHubResult
 import com.example.data.remote.RcHubRepository
+import com.example.ui.components.OtpNotificationHelper
 import com.example.ui.state.AppDestination
 import com.example.ui.state.CreatedAccountRecord
 import com.example.ui.state.MainUiState
@@ -55,8 +56,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var nextTabId = 1
 
     init {
+        OtpNotificationHelper.ensureChannel(application.applicationContext)
         viewModelScope.launch {
             val initial = prefsRepo.userPrefsFlow.first()
+            val restoredCreated = decodeCreatedAccounts(initial.createdAccountsJson)
+            val maxRestoredTabId = restoredCreated.maxOfOrNull { it.tabId } ?: 0
+            if (maxRestoredTabId >= nextTabId) {
+                nextTabId = maxRestoredTabId + 1
+            }
             _uiState.update {
                 it.copy(
                     apiKey = initial.apiKey,
@@ -64,13 +71,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     webCountText = initial.webCount.toString(),
                     inputRange = initial.inputRange,
                     inputPassword = initial.inputPassword,
-                    autoRequestNumber = initial.autoRequestNumber
+                    autoRequestNumber = initial.autoRequestNumber,
+                    createdAccounts = restoredCreated,
+                    showTelegramJoinDialog = !initial.hideTelegramDialog
                 )
             }
             checkApiHealth()
             if (initial.apiKey.isNotBlank()) {
                 refreshBalance()
                 loadLiveRanges()
+                restoredCreated.forEach { rec ->
+                    if (rec.otp.isBlank() && rec.isWaitingOtp && rec.number.isNotBlank()) {
+                        val queryNum = rec.number.removePrefix("+")
+                        startOtpPollingForTab(rec.tabId, queryNum)
+                    }
+                }
             }
         }
     }
@@ -90,6 +105,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showSnackbar(message: String) {
         _uiState.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun dismissTelegramDialog() {
+        _uiState.update { it.copy(showTelegramJoinDialog = false) }
+    }
+
+    fun dontShowTelegramDialogAgain() {
+        _uiState.update { it.copy(showTelegramJoinDialog = false) }
+        viewModelScope.launch {
+            prefsRepo.saveHideTelegramDialog(true)
+        }
+    }
+
+    fun updateApiKey(rawKey: String) {
+        val cleaned = rawKey.trim()
+        _uiState.update {
+            it.copy(
+                apiKey = cleaned,
+                setupErrorMessage = null,
+                balanceError = null,
+                balance = if (cleaned.isBlank()) null else it.balance,
+                snackbarMessage = if (cleaned.isBlank()) "API Key cleared" else "API Key saved"
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.saveApiKey(cleaned)
+        }
+        checkApiHealth()
+        if (cleaned.isNotBlank()) {
+            refreshBalance()
+            loadLiveRanges()
+            loadOtpHistory()
+        }
     }
 
     fun updateWebCountText(raw: String) {
@@ -112,7 +160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateInputRange(range: String) {
-        _uiState.update { it.copy(inputRange = range) }
+        _uiState.update { it.copy(inputRange = range, setupErrorMessage = null) }
         viewModelScope.launch { prefsRepo.saveInputRange(range) }
         val trimmed = range.trim()
         if (trimmed.isNotBlank() && _uiState.value.apiKey.isNotBlank()) {
@@ -125,7 +173,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateInputPassword(password: String) {
-        _uiState.update { it.copy(inputPassword = password) }
+        _uiState.update { it.copy(inputPassword = password, setupErrorMessage = null) }
         viewModelScope.launch { prefsRepo.saveInputPassword(password) }
         _uiState.value.webTabs.forEach { tab ->
             _webCommands.tryEmit(WebViewCommand.FillPassword(tab.tabId, password, copyToClipboard = false))
@@ -160,8 +208,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
 
     fun launchCreateAccount() {
-        val count = _uiState.value.parsedWebCount
-        if (_uiState.value.webCountText.isBlank()) {
+        val currentState = _uiState.value
+        val missing = currentState.missingSetupItems
+        if (missing.isNotEmpty()) {
+            val detail = "আগে setup ঠিক করে করুন (${missing.joinToString(", ")})"
+            _uiState.update {
+                it.copy(
+                    setupErrorMessage = detail,
+                    snackbarMessage = "আগে setup ঠিক করে করুন"
+                )
+            }
+            if (!currentState.isApiReady && currentState.apiKey.isNotBlank()) {
+                checkApiHealth()
+                refreshBalance()
+            }
+            return
+        }
+
+        val count = currentState.parsedWebCount
+        if (currentState.webCountText.isBlank()) {
             _uiState.update { it.copy(webCountText = count.toString()) }
         }
 
@@ -174,6 +239,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cancelPollingJobs(id)
             _webCommands.tryEmit(WebViewCommand.DestroyTab(id))
         }
+        pollingJobs.keys.toList().forEach { cancelPollingJobs(it) }
 
         val newTabs = (1..count).map { index ->
             val id = nextTabId++
@@ -189,24 +255,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 webTabs = newTabs,
                 activeTabId = newTabs.firstOrNull()?.tabId,
+                createdAccounts = emptyList(),
+                showWebViews = false,
                 currentDestination = AppDestination.HOME,
-                snackbarMessage = null
+                snackbarMessage = null,
+                setupErrorMessage = null
             )
+        }
+        viewModelScope.launch {
+            prefsRepo.saveCreatedAccountsJson("")
         }
 
         // Always auto-request number from Custom Range for each opened web tab
-        if (_uiState.value.apiKey.isNotBlank()) {
-            val range = _uiState.value.inputRange.trim()
-            if (range.isNotBlank()) {
-                newTabs.forEach { tab ->
-                    requestNumberForTab(tab.tabId)
-                }
-            } else if (_uiState.value.liveRanges.isNotEmpty()) {
-                val topRange = _uiState.value.liveRanges.first().range
-                updateInputRange(topRange)
-                newTabs.forEach { tab ->
-                    requestNumberForTab(tab.tabId)
-                }
+        if (_uiState.value.apiKey.isNotBlank() && _uiState.value.inputRange.trim().isNotBlank()) {
+            newTabs.forEach { tab ->
+                requestNumberForTab(tab.tabId)
             }
         }
         if (_uiState.value.inputPassword.isNotBlank()) {
@@ -315,15 +378,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (tab.accountOutcome == WebAccountOutcome.SUCCESS && tab.createdRecord?.cUser == cUser) return
         if (currentState.createdAccounts.any { it.cUser == cUser }) return
 
-        cancelPollingJobs(tabId)
         val number = tab.allocatedNumber?.let { it.fullNumber.ifBlank { "+${it.noPlusNumber}" } }.orEmpty()
+        val existingOtp = tab.receivedOtp?.otp?.trim().orEmpty()
+        val shouldPollOtp = existingOtp.isBlank() && number.isNotBlank() && currentState.apiKey.isNotBlank()
         val record = CreatedAccountRecord(
             tabId = tabId,
             number = number,
             cUser = cUser,
             cookie = fullCookie,
-            password = currentState.inputPassword
+            password = currentState.inputPassword,
+            otp = existingOtp,
+            isWaitingOtp = shouldPollOtp
         )
+        var updatedHistory: List<CreatedAccountRecord> = emptyList()
         _uiState.update { state ->
             val updatedTabs = state.webTabs.map {
                 if (it.tabId == tabId) {
@@ -331,7 +398,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         accountOutcome = WebAccountOutcome.SUCCESS,
                         createdRecord = record,
                         failureReason = null,
-                        isPollingOtp = false,
+                        isPollingOtp = shouldPollOtp,
                         errorMessage = null,
                         statusMessage = "successfully created"
                     )
@@ -342,10 +409,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val dedupedHistory = listOf(record) + state.createdAccounts.filterNot {
                 it.tabId == tabId && it.cUser == cUser
             }
+            updatedHistory = dedupedHistory
             state.copy(
                 webTabs = updatedTabs,
                 createdAccounts = dedupedHistory
             )
+        }
+        viewModelScope.launch {
+            prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(updatedHistory))
+        }
+        if (shouldPollOtp && pollingJobs[tabId]?.isActive != true) {
+            val queryNum = tab.allocatedNumber?.noPlusNumber?.ifBlank { number } ?: number
+            if (queryNum.isNotBlank()) {
+                startOtpPollingForTab(tabId, queryNum)
+            }
         }
     }
 
@@ -374,7 +451,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (tab.isRequestingNumber) return
 
         if (tab.invalidNumberRetries >= 10) {
-            onWebAccountFailed(tabId, reason.ifBlank { "Invalid number limit reached" })
+            onWebAccountFailed(tabId, reason.ifBlank { "Invalid number retry limit reached" })
             return
         }
 
@@ -387,10 +464,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pollElapsedSeconds = 0,
                 receivedOtp = null,
                 errorMessage = null,
-                statusMessage = null
+                statusMessage = "Invalid number — getting new number..."
             )
         }
-        requestNumberForTab(tabId)
+        requestNumberForTab(tabId, isInvalidRetry = true)
+    }
+
+    fun onWebStepStatus(tabId: Int, status: String) {
+        val clean = status.trim()
+        if (clean.isBlank()) return
+        updateTab(tabId) {
+            if (it.accountOutcome == WebAccountOutcome.IN_PROGRESS && !it.isRequestingNumber) {
+                it.copy(statusMessage = clean)
+            } else {
+                it
+            }
+        }
     }
 
     fun setShowWebViews(show: Boolean) {
@@ -398,7 +487,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearCreatedAccounts() {
+        pollingJobs.keys.toList().forEach { cancelPollingJobs(it) }
         _uiState.update { it.copy(createdAccounts = emptyList()) }
+        viewModelScope.launch {
+            prefsRepo.saveCreatedAccountsJson("")
+        }
+    }
+
+    fun retryOtpForCreatedAccount(cUser: String) {
+        val state = _uiState.value
+        val rec = state.createdAccounts.firstOrNull { it.cUser == cUser } ?: return
+        if (rec.number.isBlank() || state.apiKey.isBlank()) return
+        var updatedHistory: List<CreatedAccountRecord> = emptyList()
+        _uiState.update { s ->
+            val updated = s.createdAccounts.map {
+                if (it.cUser == cUser) it.copy(isWaitingOtp = true) else it
+            }
+            updatedHistory = updated
+            s.copy(createdAccounts = updated)
+        }
+        viewModelScope.launch {
+            prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(updatedHistory))
+        }
+        val queryNum = rec.number.removePrefix("+")
+        val targetTabId = if (rec.tabId > 0) rec.tabId else nextTabId++
+        startOtpPollingForTab(targetTabId, queryNum)
+    }
+
+    private fun encodeCreatedAccounts(list: List<CreatedAccountRecord>): String {
+        val arr = org.json.JSONArray()
+        list.forEach { rec ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("tabId", rec.tabId)
+                    put("number", rec.number)
+                    put("cUser", rec.cUser)
+                    put("cookie", rec.cookie)
+                    put("password", rec.password)
+                    put("otp", rec.otp)
+                    put("isWaitingOtp", rec.isWaitingOtp)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeCreatedAccounts(raw: String): List<CreatedAccountRecord> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val cUser = obj.optString("cUser")
+                    if (cUser.isNotBlank()) {
+                        val otp = obj.optString("otp", "")
+                        val number = obj.optString("number", "")
+                        val defaultWaiting = otp.isBlank() && number.isNotBlank()
+                        add(
+                            CreatedAccountRecord(
+                                tabId = obj.optInt("tabId"),
+                                number = number,
+                                cUser = cUser,
+                                cookie = obj.optString("cookie"),
+                                password = obj.optString("password"),
+                                otp = otp,
+                                isWaitingOtp = obj.optBoolean("isWaitingOtp", defaultWaiting)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun sendFillPasswordToWeb(tabId: Int) {
@@ -420,14 +580,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _webCommands.tryEmit(WebViewCommand.FillPhone(tabId, phoneValue, copyToClipboard = true))
     }
 
-    fun requestNumberForTab(tabId: Int) {
+    fun requestNumberForTab(tabId: Int, isInvalidRetry: Boolean = false) {
         val state = _uiState.value
         val range = state.inputRange.trim()
         if (state.apiKey.isBlank()) {
             updateTab(tabId) {
                 it.copy(
                     accountOutcome = WebAccountOutcome.FAILED,
-                    failureReason = "Missing RCHUB API Key",
+                    failureReason = "Missing API Key",
                     errorMessage = "Set your RCHUB API Key in OTP & API first"
                 )
             }
@@ -454,7 +614,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pollElapsedSeconds = 0,
                 receivedOtp = null,
                 errorMessage = null,
-                statusMessage = "Requesting number on $range..."
+                statusMessage = if (isInvalidRetry) {
+                    "Invalid number — requesting new number..."
+                } else {
+                    "Requesting number ($range)..."
+                }
             )
         }
 
@@ -468,7 +632,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isRequestingNumber = false,
                             allocatedNumber = numberData,
                             errorMessage = null,
-                            statusMessage = "Allocated ${numberData.country.ifBlank { "Number" }}. Processing..."
+                            statusMessage = "Number $phoneValue — filling form..."
                         )
                     }
                     if (phoneValue.isNotBlank()) {
@@ -484,7 +648,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isRequestingNumber = false,
                             accountOutcome = WebAccountOutcome.FAILED,
-                            failureReason = "Out of stock (4004) for range $range",
+                            failureReason = "Out of stock (4004) for $range",
                             errorMessage = "Out of stock (4004) for range $range.",
                             statusMessage = "Failed"
                         )
@@ -520,7 +684,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isPollingOtp = true,
                 pollElapsedSeconds = 0,
                 errorMessage = null,
-                statusMessage = "Listening for OTP (up to 180s)..."
+                statusMessage = if (it.accountOutcome == WebAccountOutcome.SUCCESS) it.statusMessage else "Waiting for OTP ($number)..."
             )
         }
 
@@ -539,16 +703,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 when (val res = apiRepo.pollOtp(baseUrl, apiKey, number, waitSeconds = 25)) {
                     is RcHubResult.Success -> {
                         cancelPollingJobs(tabId)
-                        updateTab(tabId) {
-                            it.copy(
-                                isPollingOtp = false,
-                                receivedOtp = res.data,
-                                statusMessage = "OTP received! Submitting...",
-                                errorMessage = null
+                        val cleanOtp = res.data.otp.trim()
+                        val displayNum = res.data.number.ifBlank { "+${number.removePrefix("+")}" }
+                        var updatedHistory: List<CreatedAccountRecord>? = null
+                        _uiState.update { state ->
+                            val updatedTabs = state.webTabs.map {
+                                if (it.tabId == tabId) {
+                                    it.copy(
+                                        isPollingOtp = false,
+                                        receivedOtp = res.data,
+                                        statusMessage = if (it.accountOutcome == WebAccountOutcome.SUCCESS) {
+                                            it.statusMessage
+                                        } else {
+                                            "OTP received! Submitting..."
+                                        },
+                                        errorMessage = null
+                                    )
+                                } else {
+                                    it
+                                }
+                            }
+                            val targetDigits = displayNum.filter { it.isDigit() }
+                            val updatedCreated = state.createdAccounts.map { rec ->
+                                val recDigits = rec.number.filter { it.isDigit() }
+                                val matches = rec.tabId == tabId || (targetDigits.isNotBlank() && recDigits == targetDigits)
+                                if (matches) {
+                                    rec.copy(otp = cleanOtp, isWaitingOtp = false)
+                                } else {
+                                    rec
+                                }
+                            }
+                            if (updatedCreated != state.createdAccounts) {
+                                updatedHistory = updatedCreated
+                            }
+                            state.copy(
+                                webTabs = updatedTabs,
+                                createdAccounts = updatedCreated,
+                                snackbarMessage = if (cleanOtp.isNotBlank()) "OTP: $cleanOtp ($displayNum)" else state.snackbarMessage
                             )
                         }
-                        if (res.data.otp.isNotBlank()) {
-                            _webCommands.tryEmit(WebViewCommand.FillOtp(tabId, res.data.otp))
+                        updatedHistory?.let { list ->
+                            viewModelScope.launch {
+                                prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(list))
+                            }
+                        }
+                        if (cleanOtp.isNotBlank()) {
+                            OtpNotificationHelper.showOtpNotification(
+                                context = getApplication(),
+                                number = displayNum,
+                                otp = cleanOtp
+                            )
+                            _webCommands.tryEmit(WebViewCommand.FillOtp(tabId, cleanOtp))
                         }
                         refreshBalance()
                         loadOtpHistory()
@@ -560,43 +765,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     is RcHubResult.Error -> {
                         cancelPollingJobs(tabId)
-                        updateTab(tabId) {
-                            if (it.accountOutcome == WebAccountOutcome.SUCCESS) it else it.copy(
-                                isPollingOtp = false,
-                                accountOutcome = WebAccountOutcome.FAILED,
-                                failureReason = res.message,
-                                errorMessage = res.message,
-                                statusMessage = "Failed"
-                            )
-                        }
+                        finishOtpPollingWithoutCode(tabId, number, res.message)
                         return@launch
                     }
                     is RcHubResult.OutOfStock -> {
                         cancelPollingJobs(tabId)
-                        updateTab(tabId) {
-                            if (it.accountOutcome == WebAccountOutcome.SUCCESS) it else it.copy(
-                                isPollingOtp = false,
-                                accountOutcome = WebAccountOutcome.FAILED,
-                                failureReason = res.message,
-                                errorMessage = res.message,
-                                statusMessage = "Failed"
-                            )
-                        }
+                        finishOtpPollingWithoutCode(tabId, number, res.message)
                         return@launch
                     }
                 }
             }
             cancelPollingJobs(tabId)
-            updateTab(tabId) {
-                if (it.receivedOtp == null && it.accountOutcome == WebAccountOutcome.IN_PROGRESS) {
-                    it.copy(
-                        isPollingOtp = false,
-                        accountOutcome = WebAccountOutcome.FAILED,
-                        failureReason = "OTP timed out (3 min)",
-                        errorMessage = "OTP timed out (3 min)",
-                        statusMessage = "Failed"
-                    )
-                } else it
+            finishOtpPollingWithoutCode(tabId, number, "OTP timed out (3 min)")
+        }
+    }
+
+    private fun finishOtpPollingWithoutCode(tabId: Int, number: String, failMsg: String) {
+        var updatedHistory: List<CreatedAccountRecord>? = null
+        _uiState.update { state ->
+            val updatedTabs = state.webTabs.map {
+                if (it.tabId == tabId) {
+                    if (it.receivedOtp == null && it.accountOutcome == WebAccountOutcome.IN_PROGRESS) {
+                        it.copy(
+                            isPollingOtp = false,
+                            accountOutcome = WebAccountOutcome.FAILED,
+                            failureReason = failMsg,
+                            errorMessage = failMsg,
+                            statusMessage = "Failed"
+                        )
+                    } else {
+                        it.copy(isPollingOtp = false)
+                    }
+                } else {
+                    it
+                }
+            }
+            val targetDigits = number.filter { it.isDigit() }
+            val updatedCreated = state.createdAccounts.map { rec ->
+                val recDigits = rec.number.filter { it.isDigit() }
+                val matches = rec.tabId == tabId || (targetDigits.isNotBlank() && recDigits == targetDigits)
+                if (matches && rec.otp.isBlank()) {
+                    rec.copy(isWaitingOtp = false)
+                } else {
+                    rec
+                }
+            }
+            if (updatedCreated != state.createdAccounts) {
+                updatedHistory = updatedCreated
+            }
+            state.copy(webTabs = updatedTabs, createdAccounts = updatedCreated)
+        }
+        updatedHistory?.let { list ->
+            viewModelScope.launch {
+                prefsRepo.saveCreatedAccountsJson(encodeCreatedAccounts(list))
             }
         }
     }
@@ -628,7 +849,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = apiRepo.checkHealth(baseUrl)) {
                 is RcHubResult.Success -> {
                     _uiState.update {
-                        it.copy(isCheckingHealth = false, apiHealth = res.data, healthError = null)
+                        it.copy(
+                            isCheckingHealth = false,
+                            apiHealth = res.data,
+                            healthError = null,
+                            setupErrorMessage = null
+                        )
                     }
                 }
                 is RcHubResult.Error -> {
@@ -648,7 +874,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = apiRepo.fetchBalance(state.baseUrl, state.apiKey)) {
                 is RcHubResult.Success -> {
                     _uiState.update {
-                        it.copy(isLoadingBalance = false, balance = res.data, balanceError = null)
+                        it.copy(
+                            isLoadingBalance = false,
+                            balance = res.data,
+                            balanceError = null,
+                            setupErrorMessage = null
+                        )
                     }
                 }
                 is RcHubResult.Error -> {

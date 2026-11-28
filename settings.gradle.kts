@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RCHub Studio"
+rootProject.name = "RC TOOLS V2"
 
 include(":app")

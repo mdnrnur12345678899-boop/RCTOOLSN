@@ -8,7 +8,9 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -67,7 +69,8 @@ private class RchubWebBridge(
     private val tabId: Int,
     private val onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
     private val onAccountFailed: (tabId: Int, reason: String) -> Unit,
-    private val onInvalidNumber: (tabId: Int, reason: String) -> Unit
+    private val onInvalidNumber: (tabId: Int, reason: String) -> Unit,
+    private val onStepStatus: (tabId: Int, status: String) -> Unit
 ) {
     @JavascriptInterface
     fun checkCookies() {
@@ -105,6 +108,13 @@ private class RchubWebBridge(
             }
         }
     }
+
+    @JavascriptInterface
+    fun reportStep(status: String) {
+        webView.post {
+            onStepStatus(tabId, status)
+        }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -117,6 +127,7 @@ fun createConfiguredWebView(
     onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit = { _, _, _ -> },
     onAccountFailed: (tabId: Int, reason: String) -> Unit = { _, _ -> },
     onInvalidNumber: (tabId: Int, reason: String) -> Unit = { _, _ -> },
+    onStepStatus: (tabId: Int, status: String) -> Unit = { _, _ -> },
     onUpdateState: (
         tabId: Int,
         url: String?,
@@ -159,7 +170,7 @@ fun createConfiguredWebView(
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         addJavascriptInterface(
-            RchubWebBridge(this, tabId, onAccountCreated, onAccountFailed, onInvalidNumber),
+            RchubWebBridge(this, tabId, onAccountCreated, onAccountFailed, onInvalidNumber, onStepStatus),
             "RchubBridge"
         )
 
@@ -199,11 +210,40 @@ fun createConfiguredWebView(
                 onUpdateState(tabId, url, view?.title, 10, true, view?.canGoBack(), view?.canGoForward())
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    val (_, cUser) = extractFacebookCookies()
+                    if (cUser.isNullOrBlank()) {
+                        val desc = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: "Page load error"
+                        onAccountFailed(tabId, desc)
+                    }
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
+                    val (_, cUser) = extractFacebookCookies()
+                    if (cUser.isNullOrBlank()) {
+                        onAccountFailed(tabId, "HTTP ${errorResponse?.statusCode}")
+                    }
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
                 val (fullCookie, cUser) = extractFacebookCookies()
                 if (!cUser.isNullOrBlank()) {
                     onAccountCreated(tabId, cUser, fullCookie)
+                } else if (url != null && (url.contains("account_disabled", ignoreCase = true) || url.contains("/checkpoint/disabled", ignoreCase = true))) {
+                    onAccountFailed(tabId, "Account disabled")
                 }
                 onUpdateState(tabId, url, view?.title, 100, false, view?.canGoBack(), view?.canGoForward())
 
@@ -588,23 +628,40 @@ fun createConfiguredWebView(
                                 if (stepReady && (!hasPhoneOnScreen || phoneReadyToAdvance) && (!hasPassOnScreen || passReadyToAdvance) && (!hasOtpOnScreen || otpReadyToAdvance)) {
                                     var btn = finalSignUpReady ? findSignUpButton() : findNextButton();
                                     if (btn) {
+                                        var stepMsg = '';
+                                        if (nameReadyToAdvance || bdayReadyToAdvance) {
+                                            stepMsg = 'Filling profile & clicking Next...';
+                                        }
                                         if (phoneReadyToAdvance) {
                                             window._rchubPhoneSubmittedFor = window._rchubAllocatedPhone;
+                                            window._rchubPauseErrorUntil = Date.now() + 1400;
+                                            stepMsg = 'Submitting number...';
                                         }
                                         if (genderReadyToAdvance) {
                                             window._rchubGenderSubmitted = true;
+                                            stepMsg = 'Selecting gender & clicking Next...';
                                         }
                                         if (passReadyToAdvance) {
                                             window._rchubPassSubmittedFor = window._rchubPassword;
+                                            window._rchubPauseErrorUntil = Date.now() + 1400;
+                                            stepMsg = 'Filling password & clicking Next...';
                                         }
                                         if (finalSignUpReady) {
                                             window._rchubSignUpClicked = true;
+                                            window._rchubPauseErrorUntil = Date.now() + 1400;
+                                            stepMsg = 'Clicking Sign Up...';
                                         }
                                         if (otpReadyToAdvance) {
                                             window._rchubOtpSubmittedFor = window._rchubOtp;
+                                            window._rchubPauseErrorUntil = Date.now() + 1400;
+                                            stepMsg = 'Submitting OTP code...';
+                                        }
+                                        if (stepMsg && window.RchubBridge && window._rchubLastReportedStep !== stepMsg) {
+                                            window._rchubLastReportedStep = stepMsg;
+                                            window.RchubBridge.reportStep(stepMsg);
                                         }
                                         lastActionTime = now;
-                                        setTimeout(function() { triggerClick(btn); }, 400);
+                                        setTimeout(function() { triggerClick(btn); }, 350);
                                         return;
                                     }
                                 }
@@ -619,8 +676,12 @@ fun createConfiguredWebView(
                                 'phone number is invalid',
                                 'mobile number is invalid',
                                 'looks invalid',
-                                'not a valid',
-                                'enter a valid',
+                                'not a valid phone',
+                                'not a valid mobile',
+                                'not a valid number',
+                                'enter a valid phone',
+                                'enter a valid mobile',
+                                'enter a valid number',
                                 'please enter a valid',
                                 'valid mobile number',
                                 'valid phone number',
@@ -638,6 +699,11 @@ fun createConfiguredWebView(
                                 'sorry, something went wrong',
                                 'sorry something went wrong',
                                 'something went wrong',
+                                'sorry, this feature',
+                                "we're sorry",
+                                'there was a problem',
+                                'we ran into a problem',
+                                'having trouble',
                                 'please try again',
                                 'try again later',
                                 'try again',
@@ -649,25 +715,84 @@ fun createConfiguredWebView(
                                 'limit exceeded',
                                 'too many attempts',
                                 'too many requests',
+                                "you've tried too many",
                                 'temporarily blocked',
-                                "couldn't create your account",
-                                'could not create your account',
-                                "couldn't create an account",
-                                'unable to create your account',
-                                'unable to create account',
+                                'action blocked',
+                                'temporarily unavailable',
+                                "you can't use this feature",
+                                "feature isn't available",
+                                "this page isn't available",
+                                "page isn't available",
+                                "content isn't available",
+                                "couldn't create",
+                                'could not create',
+                                "can't create",
+                                'cannot create',
+                                'unable to create',
+                                'unable to process',
+                                "couldn't register",
                                 'your account has been disabled',
                                 'account has been disabled',
+                                'we disabled your account',
                                 'account disabled',
+                                'your account has been suspended',
                                 'account has been suspended',
+                                'we suspended your account',
                                 'suspended your account',
+                                '180 days',
+                                'confirm your identity',
+                                'we need more information',
+                                'upload a photo',
+                                'upload your id',
+                                'take a selfie',
+                                'video selfie',
+                                'request a review',
+                                'suspicious activity',
+                                'automated behavior',
+                                'security check',
+                                "confirm you're human",
+                                'enter the characters',
+                                'captcha',
                                 'there was an error',
                                 'an error occurred',
+                                'an error has occurred',
                                 'unknown error',
+                                'unexpected error',
+                                'internal server error',
                                 'error creating',
+                                'registration error',
+                                'registration failed',
+                                'session expired',
+                                'incorrect code',
+                                'invalid code',
+                                'wrong code',
+                                'code expired',
+                                'weak password',
+                                'password must be',
+                                'choose a more secure password',
+                                'choose a different name',
+                                'name is not allowed',
+                                'follow our name policy',
+                                'age requirement',
+                                'not eligible',
                                 'কিছু ভুল হয়েছে',
                                 'কিছু একটা সমস্যা হয়েছে',
                                 'অ্যাকাউন্ট তৈরি করা যায়নি',
-                                'আবার চেষ্টা করুন'
+                                'আবার চেষ্টা করুন',
+                                'পরে চেষ্টা করুন',
+                                'সমস্যা হয়েছে',
+                                'দুঃখিত',
+                                'অ্যাকাউন্ট বন্ধ',
+                                'স্থগিত',
+                                'সীমা অতিক্রম',
+                                'অনেকবার চেষ্টা',
+                                'সাময়িকভাবে ব্লক',
+                                'নিরাপত্তা যাচাই',
+                                'পরিচয় নিশ্চিত করুন',
+                                'সেশন মেয়াদোত্তীর্ণ',
+                                'কোডটি সঠিক নয়',
+                                'ভুল কোড',
+                                'ত্রুটি'
                             ];
 
                             function notifyInvalidNumber(reason) {
@@ -681,6 +806,19 @@ fun createConfiguredWebView(
                                 if (window.RchubBridge) {
                                     window.RchubBridge.onInvalidNumberDetected(reason);
                                 }
+                            }
+
+                            function extractMatchedLine(rawBody, pattern) {
+                                try {
+                                    var lines = (rawBody || '').split(/\n+/);
+                                    for (var i = 0; i < lines.length; i++) {
+                                        var ln = lines[i].replace(/\s+/g, ' ').trim();
+                                        if (ln.toLowerCase().indexOf(pattern) !== -1 && ln.length >= 4) {
+                                            return ln.slice(0, 120);
+                                        }
+                                    }
+                                } catch (e) {}
+                                return pattern;
                             }
 
                             function inspectOutcome() {
@@ -697,16 +835,86 @@ fun createConfiguredWebView(
                                         window.RchubBridge.checkCookies();
                                     }
 
+                                    // Skip stale error text briefly while replacing invalid phone and clicking Next
+                                    if (window._rchubWaitingNewNumber || Date.now() < (window._rchubPauseErrorUntil || 0)) {
+                                        return;
+                                    }
+
+                                    var href = (window.location && window.location.href ? window.location.href : '').toLowerCase();
+                                    var otpVisible = !!findVisibleInput('input[name="code"], input[name="n"], input[autocomplete="one-time-code"], input[name*="code" i], input[placeholder*="code" i], input[placeholder*="কোড"]');
+                                    if (!otpVisible && (href.indexOf('/checkpoint/') !== -1 || href.indexOf('/disabled') !== -1 || href.indexOf('error_code=') !== -1)) {
+                                        window._rchubResultLocked = true;
+                                        if (window.RchubBridge) {
+                                            window.RchubBridge.onFailureDetected('Account checkpoint / restricted');
+                                        }
+                                        return;
+                                    }
+
+                                    var pageTitle = (document.title || '').replace(/\s+/g, ' ').trim();
+                                    var lowerTitle = pageTitle.toLowerCase();
+                                    if (
+                                        lowerTitle === 'error' ||
+                                        lowerTitle.indexOf('something went wrong') !== -1 ||
+                                        lowerTitle.indexOf('page not found') !== -1 ||
+                                        lowerTitle.indexOf('account disabled') !== -1 ||
+                                        lowerTitle.indexOf('suspended') !== -1
+                                    ) {
+                                        window._rchubResultLocked = true;
+                                        if (window.RchubBridge) {
+                                            window.RchubBridge.onFailureDetected(pageTitle.slice(0, 120));
+                                        }
+                                        return;
+                                    }
+
+                                    var phoneStillVisible = !!findVisibleInput('input[type="tel"], input[name="reg_email__"], input[name="reg_email"], input[name*="contact"], input[name*="phone"], input[id="contact_point"], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[placeholder*="নম্বর" i]');
+
                                     // Check alert/error banners first
-                                    var alerts = document.querySelectorAll('[role="alert"], [data-sigil*="m-error"], ._585n');
+                                    var alerts = document.querySelectorAll('[role="alert"], [data-sigil*="error"], #reg_error, #reg_error_inner, ._585n, .uiBoxRed, [class*="error" i]');
                                     for (var a = 0; a < alerts.length; a++) {
                                         if (!isVisible(alerts[a])) continue;
                                         var alertTxt = (alerts[a].innerText || alerts[a].textContent || '').replace(/\s+/g, ' ').trim();
+                                        if (!alertTxt || alertTxt.length < 4 || alertTxt.length > 260) continue;
                                         var lowerAlert = alertTxt.toLowerCase();
-                                        if (!lowerAlert) continue;
 
-                                        // 1) Invalid / already-used phone -> auto-request another number
+                                        // 1) Limit / Error / Try Again / Sorry / OTP or password failures -> mark Failed
                                         if (
+                                            lowerAlert.indexOf('limit') !== -1 ||
+                                            lowerAlert.indexOf('error') !== -1 ||
+                                            lowerAlert.indexOf('try again') !== -1 ||
+                                            lowerAlert.indexOf('sorry') !== -1 ||
+                                            lowerAlert.indexOf('wrong') !== -1 ||
+                                            lowerAlert.indexOf('problem') !== -1 ||
+                                            lowerAlert.indexOf('unable') !== -1 ||
+                                            lowerAlert.indexOf('disabled') !== -1 ||
+                                            lowerAlert.indexOf('suspended') !== -1 ||
+                                            lowerAlert.indexOf('blocked') !== -1 ||
+                                            lowerAlert.indexOf('too many') !== -1 ||
+                                            lowerAlert.indexOf('code') !== -1 ||
+                                            lowerAlert.indexOf('otp') !== -1 ||
+                                            lowerAlert.indexOf('password') !== -1 ||
+                                            lowerAlert.indexOf('ভুল') !== -1 ||
+                                            lowerAlert.indexOf('সমস্যা') !== -1 ||
+                                            lowerAlert.indexOf('চেষ্টা') !== -1 ||
+                                            lowerAlert.indexOf('দুঃখিত') !== -1
+                                        ) {
+                                            window._rchubResultLocked = true;
+                                            if (window.RchubBridge) {
+                                                window.RchubBridge.onFailureDetected(alertTxt.slice(0, 120));
+                                            }
+                                            return;
+                                        }
+
+                                        // 2) Invalid / already-used phone -> auto-request another number
+                                        var mentionsPhone = (
+                                            lowerAlert.indexOf('phone') !== -1 ||
+                                            lowerAlert.indexOf('mobile') !== -1 ||
+                                            lowerAlert.indexOf('number') !== -1 ||
+                                            lowerAlert.indexOf('already') !== -1 ||
+                                            lowerAlert.indexOf('নম্বর') !== -1 ||
+                                            lowerAlert.indexOf('মোবাইল') !== -1 ||
+                                            phoneStillVisible
+                                        );
+                                        if (mentionsPhone && (
                                             lowerAlert.indexOf('invalid') !== -1 ||
                                             lowerAlert.indexOf('valid') !== -1 ||
                                             lowerAlert.indexOf('already associated') !== -1 ||
@@ -715,39 +923,18 @@ fun createConfiguredWebView(
                                             lowerAlert.indexOf('সঠিক') !== -1 ||
                                             lowerAlert.indexOf('অবৈধ') !== -1 ||
                                             lowerAlert.indexOf('বৈধ') !== -1
-                                        ) {
+                                        )) {
                                             notifyInvalidNumber(alertTxt.slice(0, 120));
-                                            return;
-                                        }
-
-                                        // 2) Limit / Error / Try Again / Sorry -> mark Failed
-                                        if (
-                                            lowerAlert.indexOf('limit') !== -1 ||
-                                            lowerAlert.indexOf('error') !== -1 ||
-                                            lowerAlert.indexOf('try again') !== -1 ||
-                                            lowerAlert.indexOf('sorry') !== -1 ||
-                                            lowerAlert.indexOf('wrong') !== -1 ||
-                                            lowerAlert.indexOf('unable') !== -1 ||
-                                            lowerAlert.indexOf('disabled') !== -1 ||
-                                            lowerAlert.indexOf('suspended') !== -1 ||
-                                            lowerAlert.indexOf('too many') !== -1 ||
-                                            lowerAlert.indexOf('ভুল') !== -1 ||
-                                            lowerAlert.indexOf('সমস্যা') !== -1 ||
-                                            lowerAlert.indexOf('চেষ্টা') !== -1
-                                        ) {
-                                            window._rchubResultLocked = true;
-                                            if (window.RchubBridge) {
-                                                window.RchubBridge.onFailureDetected(alertTxt.slice(0, 120));
-                                            }
                                             return;
                                         }
                                     }
 
-                                    var bodyText = (document.body && document.body.innerText) ? document.body.innerText.replace(/\s+/g, ' ').toLowerCase() : '';
+                                    var rawBody = (document.body && document.body.innerText) ? document.body.innerText : '';
+                                    var bodyText = rawBody.replace(/\s+/g, ' ').toLowerCase();
                                     if (bodyText) {
                                         for (var ip = 0; ip < invalidNumberPatterns.length; ip++) {
                                             if (bodyText.indexOf(invalidNumberPatterns[ip]) !== -1) {
-                                                notifyInvalidNumber(invalidNumberPatterns[ip]);
+                                                notifyInvalidNumber(extractMatchedLine(rawBody, invalidNumberPatterns[ip]));
                                                 return;
                                             }
                                         }
@@ -755,7 +942,7 @@ fun createConfiguredWebView(
                                             if (bodyText.indexOf(failPatterns[fp]) !== -1) {
                                                 window._rchubResultLocked = true;
                                                 if (window.RchubBridge) {
-                                                    window.RchubBridge.onFailureDetected(failPatterns[fp]);
+                                                    window.RchubBridge.onFailureDetected(extractMatchedLine(rawBody, failPatterns[fp]));
                                                 }
                                                 return;
                                             }
@@ -862,6 +1049,7 @@ fun handleWebViewCommand(
                     window._rchubPhoneSubmittedFor = null;
                     window._rchubWaitingNewNumber = false;
                     window._rchubResultLocked = false;
+                    window._rchubPauseErrorUntil = Date.now() + 2600;
                     var candidates = document.querySelectorAll('input[type="tel"], input[name="reg_email__"], input[name="reg_email"], input[name*="contact"], input[name*="phone"], input[id="contact_point"], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[placeholder*="নম্বর" i], input[aria-label*="mobile" i], input[aria-label*="phone" i], input[aria-label*="নম্বর" i]');
                     var target = null;
                     for (var i = 0; i < candidates.length; i++) {
@@ -871,8 +1059,9 @@ fun handleWebViewCommand(
                         }
                     }
                     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
-                        var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                        setter.call(target, val);
+                        var proto = target.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                        var setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+                        if (setter) setter.call(target, val); else target.value = val;
                         target.dispatchEvent(new Event('input', { bubbles: true }));
                         target.dispatchEvent(new Event('change', { bubbles: true }));
                         return true;
@@ -928,7 +1117,8 @@ fun HiddenWebViewHost(
     ) -> Unit,
     onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
     onAccountFailed: (tabId: Int, reason: String) -> Unit,
-    onInvalidNumber: (tabId: Int, reason: String) -> Unit
+    onInvalidNumber: (tabId: Int, reason: String) -> Unit,
+    onStepStatus: (tabId: Int, status: String) -> Unit
 ) {
     val context = LocalContext.current
     val latestPassword by rememberUpdatedState(password)
@@ -960,6 +1150,7 @@ fun HiddenWebViewHost(
                                 onAccountCreated = onAccountCreated,
                                 onAccountFailed = onAccountFailed,
                                 onInvalidNumber = onInvalidNumber,
+                                onStepStatus = onStepStatus,
                                 onUpdateState = onUpdateTabWebState
                             )
                         }

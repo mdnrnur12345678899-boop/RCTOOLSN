@@ -16,7 +16,7 @@ class ExampleRobolectricTest {
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
-    assertEquals("RCHub Studio", appName)
+    assertEquals("RC TOOLS V2", appName)
   }
 
   @Test
@@ -25,5 +25,22 @@ class ExampleRobolectricTest {
     assertEquals(3, com.example.ui.state.MainUiState(webCountText = "3").parsedWebCount)
     assertEquals(5, com.example.ui.state.MainUiState(webCountText = "9").parsedWebCount)
     assertEquals(1, com.example.ui.state.MainUiState(webCountText = "").parsedWebCount)
+  }
+
+  @Test
+  fun `missing setup items detects missing api range and password`() {
+    val allMissing = com.example.ui.state.MainUiState(
+      apiKey = "",
+      inputRange = "",
+      inputPassword = ""
+    )
+    assertEquals(listOf("API", "Range", "Password"), allMissing.missingSetupItems)
+
+    val allReady = com.example.ui.state.MainUiState(
+      apiKey = "RCHUBKEY8248213",
+      inputRange = "26134",
+      inputPassword = "StrongPass@123"
+    )
+    assertEquals(emptyList<String>(), allReady.missingSetupItems)
   }
 }

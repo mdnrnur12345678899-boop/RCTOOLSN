@@ -35,7 +35,9 @@ data class CreatedAccountRecord(
     val number: String,
     val cUser: String,
     val cookie: String,
-    val password: String
+    val password: String,
+    val otp: String = "",
+    val isWaitingOtp: Boolean = true
 )
 
 data class WebTabSession(
@@ -93,11 +95,27 @@ data class MainUiState(
     val otpHistory: List<OtpHistoryItem> = emptyList(),
     val isLoadingHistory: Boolean = false,
     val historyError: String? = null,
-    // Global transient snackbar message
-    val snackbarMessage: String? = null
+    // Global transient snackbar message & setup warning
+    val snackbarMessage: String? = null,
+    val setupErrorMessage: String? = null,
+    val showTelegramJoinDialog: Boolean = false
 ) {
     val parsedWebCount: Int
         get() = webCountText.toIntOrNull()?.coerceIn(1, 5) ?: 1
+
+    val isApiReady: Boolean
+        get() = apiKey.isNotBlank() &&
+            baseUrl.isNotBlank() &&
+            healthError == null &&
+            apiHealth?.online != false &&
+            balanceError == null
+
+    val missingSetupItems: List<String>
+        get() = buildList {
+            if (!isApiReady) add("API")
+            if (inputRange.isBlank()) add("Range")
+            if (inputPassword.isBlank()) add("Password")
+        }
 
     val activeTab: WebTabSession?
         get() = webTabs.firstOrNull { it.tabId == activeTabId } ?: webTabs.firstOrNull()

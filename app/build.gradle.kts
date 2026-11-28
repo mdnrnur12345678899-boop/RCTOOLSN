@@ -1,4 +1,8 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.ByteArrayInputStream
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.Base64
 
 plugins {
   alias(libs.plugins.android.application)
@@ -13,7 +17,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.rchubstudio.kxmzqr"
+    applicationId = "com.rc.tools.v2"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
@@ -40,16 +44,54 @@ android {
     }
   }
 
+  fun extractCertSha256(keystoreBytes: ByteArray?, storePass: String?, keyAlias: String): String {
+    if (keystoreBytes == null || storePass == null) return ""
+    return try {
+      val ks = KeyStore.getInstance(KeyStore.getDefaultType())
+      ByteArrayInputStream(keystoreBytes).use { ks.load(it, storePass.toCharArray()) }
+      val cert = ks.getCertificate(keyAlias)
+        ?: ks.aliases().toList().firstOrNull()?.let { ks.getCertificate(it) }
+        ?: return ""
+      val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+      digest.joinToString("") { "%02X".format(it) }
+    } catch (_: Exception) {
+      ""
+    }
+  }
+
+  val debugKeystoreBytes: ByteArray? = run {
+    val ksFile = file("${rootDir}/debug.keystore")
+    val b64File = file("${rootDir}/debug.keystore.base64")
+    when {
+      ksFile.exists() -> ksFile.readBytes()
+      b64File.exists() -> runCatching {
+        Base64.getMimeDecoder().decode(b64File.readText().trim())
+      }.getOrNull()
+      else -> null
+    }
+  }
+  val debugSignerSha256 = extractCertSha256(debugKeystoreBytes, "android", "androiddebugkey")
+
+  val releaseKeystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+  val releaseKeystoreFile = file(releaseKeystorePath)
+  val releaseSignerSha256 = if (releaseKeystoreFile.exists()) {
+    extractCertSha256(releaseKeystoreFile.readBytes(), System.getenv("STORE_PASSWORD"), "upload")
+  } else {
+    ""
+  }
+
   buildTypes {
     release {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      buildConfigField("String", "EXPECTED_SIGNER_SHA256", "\"$releaseSignerSha256\"")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      buildConfigField("String", "EXPECTED_SIGNER_SHA256", "\"$debugSignerSha256\"")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
