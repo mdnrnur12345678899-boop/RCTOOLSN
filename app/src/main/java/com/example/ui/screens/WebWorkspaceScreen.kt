@@ -78,6 +78,7 @@ import com.example.ui.components.createConfiguredWebView
 import com.example.ui.components.handleWebViewCommand
 import com.example.ui.state.MainUiState
 import com.example.ui.state.WebAccountOutcome
+import com.example.ui.state.WebTabSession
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.WebViewCommand
 import kotlinx.coroutines.flow.SharedFlow
@@ -88,6 +89,8 @@ fun WebWorkspaceScreen(
     uiState: MainUiState,
     webViewPool: MutableMap<Int, WebView>,
     webCommands: SharedFlow<WebViewCommand>,
+    getLiveTabSession: (Int) -> WebTabSession? = { id -> uiState.webTabs.firstOrNull { it.tabId == id } },
+    getLivePassword: () -> String = { uiState.inputPassword },
     onSelectTab: (Int) -> Unit,
     onAddTab: () -> Unit,
     onCloseTab: (Int) -> Unit,
@@ -103,6 +106,11 @@ fun WebWorkspaceScreen(
     ) -> Unit,
     onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
     onAccountFailed: (tabId: Int, reason: String) -> Unit,
+    onInvalidNumber: (tabId: Int, reason: String) -> Unit = onAccountFailed,
+    onStepStatus: (tabId: Int, status: String) -> Unit = { _, _ -> },
+    onIdentifySearchSubmitted: (tabId: Int) -> Unit = {},
+    onIdentifyFreshNumber: (tabId: Int) -> Unit = {},
+    onIdentifyAccountFound: (tabId: Int) -> Unit = {},
     onGoBack: (Int) -> Unit,
     onGoForward: (Int) -> Unit,
     onReload: (Int) -> Unit,
@@ -657,41 +665,51 @@ fun WebWorkspaceScreen(
 
         // 4. Persistent Multi-WebView Host Container
         if (activeTab != null) {
-            val latestPhone by rememberUpdatedState(
-                activeTab.allocatedNumber?.let { it.fullNumber.ifBlank { "+${it.noPlusNumber}" } }
-            )
-            val latestPassword by rememberUpdatedState(uiState.inputPassword)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .background(Color.Black)
             ) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        FrameLayout(ctx).apply {
-                            setBackgroundColor(android.graphics.Color.BLACK)
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    update = { container ->
-                        val targetId = activeTab.tabId
-                        val webView = webViewPool.getOrPut(targetId) {
-                            createConfiguredWebView(
-                                context = context,
-                                tabId = targetId,
-                                initialUrl = activeTab.url,
-                                getAllocatedPhone = { latestPhone },
-                                getPassword = { latestPassword },
-                                onAccountCreated = onAccountCreated,
-                                onAccountFailed = onAccountFailed,
-                                onUpdateState = onUpdateTabWebState
-                            )
-                        }
+                androidx.compose.runtime.key(activeTab.tabId) {
+                    val targetId = activeTab.tabId
+                    val targetSlot = activeTab.browserSlot
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            FrameLayout(ctx).apply {
+                                setBackgroundColor(android.graphics.Color.BLACK)
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        update = { container ->
+                            val webView = webViewPool.getOrPut(targetId) {
+                                createConfiguredWebView(
+                                    context = context,
+                                    tabId = targetId,
+                                    initialUrl = activeTab.url,
+                                    browserSlot = targetSlot,
+                                    getAllocatedPhone = {
+                                        getLiveTabSession(targetId)?.allocatedNumber?.let {
+                                            it.fullNumber.ifBlank { "+${it.noPlusNumber}" }
+                                        }
+                                    },
+                                    getPassword = getLivePassword,
+                                    isIdentifyStage = { getLiveTabSession(targetId)?.isIdentifyStage == true },
+                                    isIdentifySearchSubmitted = { getLiveTabSession(targetId)?.isIdentifySearchSubmitted == true },
+                                    onAccountCreated = onAccountCreated,
+                                    onAccountFailed = onAccountFailed,
+                                    onInvalidNumber = onInvalidNumber,
+                                    onStepStatus = onStepStatus,
+                                    onIdentifySearchSubmitted = onIdentifySearchSubmitted,
+                                    onIdentifyFreshNumber = onIdentifyFreshNumber,
+                                    onIdentifyAccountFound = onIdentifyAccountFound,
+                                    onUpdateState = onUpdateTabWebState
+                                )
+                            }
                         val hasWeb = container.childCount >= 1 && container.getChildAt(0) === webView
                         val hasCover = container.childCount == 2 && container.getChildAt(1).tag == "black_cover"
                         if (!hasWeb || !hasCover) {
@@ -715,8 +733,9 @@ fun WebWorkspaceScreen(
                                 )
                             )
                         }
-                    }
-                )
+                        }
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

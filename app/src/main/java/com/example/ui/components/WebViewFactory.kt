@@ -12,6 +12,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -27,17 +28,107 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.example.ui.state.WebTabSession
 import com.example.ui.viewmodel.WebViewCommand
 import kotlinx.coroutines.flow.SharedFlow
 import org.json.JSONObject
+import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 private val randomFirstNames = listOf("Rahim", "Karim", "Tanvir", "Sakib", "Mehedi", "Imran", "Hasan", "Rakibul", "Nayeem", "Arman", "Fahim", "Shahed", "Jubayer", "Fardin", "Abir", "Sohan", "Rifat")
 private val randomLastNames = listOf("Ahmed", "Hossain", "Islam", "Khan", "Chowdhury", "Talukder", "Sarker", "Mia", "Rahman", "Uddin", "Ali", "Siddique", "Mondal", "Hossain")
 
-fun extractFacebookCookies(): Pair<String, String?> {
-    val cm = CookieManager.getInstance()
+private data class IsolatedWebContext(
+    val profileName: String?,
+    val cookieManager: CookieManager,
+    val webStorage: WebStorage?
+)
+
+private val webViewIsolationMap = WeakHashMap<WebView, IsolatedWebContext>()
+
+fun profileNameForSlot(browserSlot: Int): String = "rc_browser_${browserSlot.coerceIn(1, 5)}"
+
+fun isMultiProfileSupported(): Boolean {
+    return runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)
+}
+
+fun clearBrowserProfileData(browserSlot: Int) {
+    val profileName = profileNameForSlot(browserSlot)
+    if (isMultiProfileSupported()) {
+        runCatching {
+            val store = ProfileStore.getInstance()
+            val profile = store.getProfile(profileName) ?: return
+            profile.cookieManager.removeAllCookies(null)
+            profile.cookieManager.flush()
+            profile.webStorage.deleteAllData()
+        }
+    }
+}
+
+fun clearAllBrowserProfilesData() {
+    if (isMultiProfileSupported()) {
+        for (slot in 1..5) {
+            clearBrowserProfileData(slot)
+        }
+    } else {
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies(null)
+            cm.flush()
+            WebStorage.getInstance().deleteAllData()
+        }
+    }
+}
+
+private fun setupIsolatedProfile(webView: WebView, browserSlot: Int): IsolatedWebContext {
+    val profileName = profileNameForSlot(browserSlot)
+    if (isMultiProfileSupported()) {
+        runCatching {
+            WebViewCompat.setProfile(webView, profileName)
+            val profile = WebViewCompat.getProfile(webView)
+            return IsolatedWebContext(
+                profileName = profileName,
+                cookieManager = profile.cookieManager,
+                webStorage = profile.webStorage
+            )
+        }
+    }
+    return IsolatedWebContext(
+        profileName = null,
+        cookieManager = CookieManager.getInstance(),
+        webStorage = WebStorage.getInstance()
+    )
+}
+
+private fun clearCookiesAndRun(
+    cookieManager: CookieManager,
+    webStorage: WebStorage?,
+    webView: WebView,
+    action: () -> Unit
+) {
+    runCatching { webStorage?.deleteAllData() }
+    val invoked = AtomicBoolean(false)
+    val runOnce = {
+        if (invoked.compareAndSet(false, true)) {
+            runCatching { cookieManager.flush() }
+            action()
+        }
+    }
+    runCatching {
+        cookieManager.removeAllCookies {
+            webView.post { runOnce() }
+        }
+    }.onFailure {
+        runOnce()
+    }
+    webView.postDelayed({ runOnce() }, 180L)
+}
+
+fun extractFacebookCookies(cookieManager: CookieManager = CookieManager.getInstance()): Pair<String, String?> {
     val urls = listOf(
         "https://limited.facebook.com",
         "https://m.facebook.com",
@@ -46,7 +137,7 @@ fun extractFacebookCookies(): Pair<String, String?> {
     )
     val cookieMap = linkedMapOf<String, String>()
     for (u in urls) {
-        val raw = cm.getCookie(u).orEmpty()
+        val raw = cookieManager.getCookie(u).orEmpty()
         raw.split(";").forEach { part ->
             val trimmed = part.trim()
             val eqIdx = trimmed.indexOf('=')
@@ -67,6 +158,7 @@ fun extractFacebookCookies(): Pair<String, String?> {
 private class RchubWebBridge(
     private val webView: WebView,
     private val tabId: Int,
+    private val cookieManager: CookieManager,
     private val isIdentifyStage: () -> Boolean,
     private val onAccountCreated: (tabId: Int, cUser: String, fullCookie: String) -> Unit,
     private val onAccountFailed: (tabId: Int, reason: String) -> Unit,
@@ -80,9 +172,9 @@ private class RchubWebBridge(
     fun checkCookies() {
         webView.post {
             if (isIdentifyStage()) return@post
-            val (fullCookie, cUser) = extractFacebookCookies()
+            val (fullCookie, cUser) = extractFacebookCookies(cookieManager)
             if (!cUser.isNullOrBlank()) {
-                CookieManager.getInstance().flush()
+                cookieManager.flush()
                 onAccountCreated(tabId, cUser, fullCookie)
             }
         }
@@ -91,9 +183,9 @@ private class RchubWebBridge(
     @JavascriptInterface
     fun onFailureDetected(reason: String) {
         webView.post {
-            val (fullCookie, cUser) = extractFacebookCookies()
+            val (fullCookie, cUser) = extractFacebookCookies(cookieManager)
             if (!isIdentifyStage() && !cUser.isNullOrBlank()) {
-                CookieManager.getInstance().flush()
+                cookieManager.flush()
                 onAccountCreated(tabId, cUser, fullCookie)
             } else {
                 onAccountFailed(tabId, reason)
@@ -104,9 +196,9 @@ private class RchubWebBridge(
     @JavascriptInterface
     fun onInvalidNumberDetected(reason: String) {
         webView.post {
-            val (fullCookie, cUser) = extractFacebookCookies()
+            val (fullCookie, cUser) = extractFacebookCookies(cookieManager)
             if (!isIdentifyStage() && !cUser.isNullOrBlank()) {
-                CookieManager.getInstance().flush()
+                cookieManager.flush()
                 onAccountCreated(tabId, cUser, fullCookie)
             } else {
                 onInvalidNumber(tabId, reason)
@@ -154,6 +246,8 @@ fun createConfiguredWebView(
     context: Context,
     tabId: Int,
     initialUrl: String,
+    browserSlot: Int = 1,
+    clearProfileOnCreate: Boolean = true,
     getAllocatedPhone: () -> String? = { null },
     getPassword: () -> String? = { null },
     isIdentifyStage: () -> Boolean = { false },
@@ -176,6 +270,10 @@ fun createConfiguredWebView(
     ) -> Unit
 ): WebView {
     return WebView(context).apply {
+        val isolatedCtx = setupIsolatedProfile(this, browserSlot)
+        webViewIsolationMap[this] = isolatedCtx
+        val tabCookieManager = isolatedCtx.cookieManager
+
         setBackgroundColor(android.graphics.Color.WHITE)
         setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
         isVerticalScrollBarEnabled = true
@@ -214,12 +312,13 @@ fun createConfiguredWebView(
             mediaPlaybackRequiresUserGesture = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        tabCookieManager.setAcceptCookie(true)
+        tabCookieManager.setAcceptThirdPartyCookies(this, true)
         addJavascriptInterface(
             RchubWebBridge(
                 webView = this,
                 tabId = tabId,
+                cookieManager = tabCookieManager,
                 isIdentifyStage = isIdentifyStage,
                 onAccountCreated = onAccountCreated,
                 onAccountFailed = onAccountFailed,
@@ -235,7 +334,7 @@ fun createConfiguredWebView(
         webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (!isIdentifyStage()) {
-                    val (fullCookie, cUser) = extractFacebookCookies()
+                    val (fullCookie, cUser) = extractFacebookCookies(tabCookieManager)
                     if (!cUser.isNullOrBlank()) {
                         onAccountCreated(tabId, cUser, fullCookie)
                     }
@@ -264,7 +363,7 @@ fun createConfiguredWebView(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (!isIdentifyStage()) {
-                    val (fullCookie, cUser) = extractFacebookCookies()
+                    val (fullCookie, cUser) = extractFacebookCookies(tabCookieManager)
                     if (!cUser.isNullOrBlank()) {
                         onAccountCreated(tabId, cUser, fullCookie)
                     }
@@ -278,7 +377,7 @@ fun createConfiguredWebView(
                 error: WebResourceError?
             ) {
                 if (request?.isForMainFrame == true) {
-                    val (_, cUser) = extractFacebookCookies()
+                    val (_, cUser) = extractFacebookCookies(tabCookieManager)
                     if (isIdentifyStage() || cUser.isNullOrBlank()) {
                         val desc = error?.description?.toString()?.takeIf { it.isNotBlank() } ?: "Page load error"
                         onAccountFailed(tabId, desc)
@@ -292,7 +391,7 @@ fun createConfiguredWebView(
                 errorResponse: WebResourceResponse?
             ) {
                 if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
-                    val (_, cUser) = extractFacebookCookies()
+                    val (_, cUser) = extractFacebookCookies(tabCookieManager)
                     if (isIdentifyStage() || cUser.isNullOrBlank()) {
                         onAccountFailed(tabId, "HTTP ${errorResponse?.statusCode}")
                     }
@@ -300,9 +399,9 @@ fun createConfiguredWebView(
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                CookieManager.getInstance().flush()
+                tabCookieManager.flush()
                 if (!isIdentifyStage()) {
-                    val (fullCookie, cUser) = extractFacebookCookies()
+                    val (fullCookie, cUser) = extractFacebookCookies(tabCookieManager)
                     if (!cUser.isNullOrBlank()) {
                         onAccountCreated(tabId, cUser, fullCookie)
                     } else if (url != null && (url.contains("account_disabled", ignoreCase = true) || url.contains("/checkpoint/disabled", ignoreCase = true))) {
@@ -1601,7 +1700,16 @@ fun createConfiguredWebView(
             }
         }
 
-        loadUrl(initialUrl)
+        if (clearProfileOnCreate && isolatedCtx.profileName != null) {
+            clearCache(false)
+            clearHistory()
+            clearFormData()
+            clearCookiesAndRun(tabCookieManager, isolatedCtx.webStorage, this) {
+                loadUrl(initialUrl)
+            }
+        } else {
+            loadUrl(initialUrl)
+        }
     }
 }
 
@@ -1625,20 +1733,20 @@ fun handleWebViewCommand(
             webViewPool[cmd.tabId]?.loadUrl(cmd.url)
         }
         is WebViewCommand.ClearCookiesAndReload -> {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
             webViewPool[cmd.tabId]?.apply {
-                clearCache(true)
+                val isolatedCtx = webViewIsolationMap[this]
+                val cm = isolatedCtx?.cookieManager ?: CookieManager.getInstance()
+                clearCache(false)
                 clearHistory()
-                loadUrl(cmd.url)
+                clearFormData()
+                clearCookiesAndRun(cm, isolatedCtx?.webStorage, this) {
+                    loadUrl(cmd.url)
+                }
             }
         }
         is WebViewCommand.ClearTabAndLoadUrl -> {
-            if (cmd.clearGlobalCookies) {
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
-            }
             webViewPool[cmd.tabId]?.apply {
+                val isolatedCtx = webViewIsolationMap[this]
                 stopLoading()
                 evaluateJavascript(
                     """
@@ -1674,14 +1782,25 @@ fun handleWebViewCommand(
                     """.trimIndent(),
                     null
                 )
-                clearCache(true)
+                clearCache(false)
                 clearHistory()
                 clearFormData()
-                loadUrl(cmd.url)
+                if (isolatedCtx?.profileName != null) {
+                    clearCookiesAndRun(isolatedCtx.cookieManager, isolatedCtx.webStorage, this) {
+                        loadUrl(cmd.url)
+                    }
+                } else if (cmd.clearGlobalCookies) {
+                    clearCookiesAndRun(CookieManager.getInstance(), WebStorage.getInstance(), this) {
+                        loadUrl(cmd.url)
+                    }
+                } else {
+                    loadUrl(cmd.url)
+                }
             }
         }
         is WebViewCommand.DestroyTab -> {
             webViewPool.remove(cmd.tabId)?.apply {
+                webViewIsolationMap.remove(this)
                 (parent as? ViewGroup)?.removeView(this)
                 stopLoading()
                 destroy()
@@ -1832,6 +1951,7 @@ fun HiddenWebViewHost(
                                 context = context,
                                 tabId = tab.tabId,
                                 initialUrl = tab.url,
+                                browserSlot = tab.browserSlot,
                                 getAllocatedPhone = {
                                     getLiveTabSession(tab.tabId)?.allocatedNumber?.let {
                                         it.fullNumber.ifBlank { "+${it.noPlusNumber}" }

@@ -169,6 +169,18 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
         uiState.webTabs.filter { it.tabId != visibleHomeTabId }
     }
 
+    LaunchedEffect(uiState.webTabs) {
+        val activeIds = uiState.webTabs.map { it.tabId }.toSet()
+        val staleIds = webViewPool.keys.filter { it !in activeIds }
+        staleIds.forEach { staleId ->
+            webViewPool.remove(staleId)?.apply {
+                (parent as? ViewGroup)?.removeView(this)
+                stopLoading()
+                destroy()
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (uiState.currentDestination != AppDestination.WEB && hiddenBackgroundTabs.isNotEmpty()) {
             HiddenWebViewHost(
@@ -293,6 +305,8 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                                 uiState = uiState,
                                 webViewPool = webViewPool,
                                 webCommands = viewModel.webCommands,
+                                getLiveTabSession = getLiveTabSession,
+                                getLivePassword = getLivePassword,
                                 onSelectTab = viewModel::selectWebTab,
                                 onAddTab = viewModel::addExtraWebTab,
                                 onCloseTab = viewModel::closeWebTab,
@@ -300,6 +314,11 @@ fun RCHubApp(viewModel: MainViewModel = viewModel()) {
                                 onUpdateTabWebState = viewModel::updateTabWebState,
                                 onAccountCreated = viewModel::onWebAccountCreated,
                                 onAccountFailed = viewModel::onWebAccountFailed,
+                                onInvalidNumber = viewModel::onWebInvalidNumber,
+                                onStepStatus = viewModel::onWebStepStatus,
+                                onIdentifySearchSubmitted = viewModel::onWebIdentifySearchSubmitted,
+                                onIdentifyFreshNumber = viewModel::onWebIdentifyFreshNumber,
+                                onIdentifyAccountFound = viewModel::onWebIdentifyAccountFound,
                                 onGoBack = viewModel::sendWebGoBack,
                                 onGoForward = viewModel::sendWebGoForward,
                                 onReload = viewModel::sendWebReload,

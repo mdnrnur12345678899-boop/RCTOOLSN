@@ -52,8 +52,27 @@ class ExampleRobolectricTest {
 
     val tab = com.example.ui.state.WebTabSession(tabId = 1, label = "#1")
     assertEquals(true, tab.isIdentifyStage)
+    assertEquals(1, tab.browserSlot)
     assertEquals(com.example.data.local.UserPrefs.TARGET_IDENTIFY_URL, tab.url)
     assertEquals(true, defaultPrefs.checkNumberBeforeCreate)
     assertEquals(true, com.example.ui.state.MainUiState().checkNumberBeforeCreate)
+  }
+
+  @Test
+  fun `each of 5 browser slots maps to a unique profile name`() {
+    val profiles = (1..5).map { com.example.ui.components.profileNameForSlot(it) }
+    assertEquals(
+      listOf("rc_browser_1", "rc_browser_2", "rc_browser_3", "rc_browser_4", "rc_browser_5"),
+      profiles
+    )
+    assertEquals(5, profiles.toSet().size)
+    assertEquals("rc_browser_1", com.example.ui.components.profileNameForSlot(0))
+    assertEquals("rc_browser_5", com.example.ui.components.profileNameForSlot(9))
+  }
+
+  @Test
+  fun `clearing browser profiles safely succeeds in jvm environment`() {
+    com.example.ui.components.clearAllBrowserProfilesData()
+    com.example.ui.components.clearBrowserProfileData(1)
   }
 }

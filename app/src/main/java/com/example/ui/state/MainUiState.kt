@@ -43,6 +43,7 @@ data class CreatedAccountRecord(
 data class WebTabSession(
     val tabId: Int,
     val label: String,
+    val browserSlot: Int = 1,
     val url: String = UserPrefs.TARGET_IDENTIFY_URL,
     val pageTitle: String = "limited.facebook.com/login/identify/",
     val progress: Int = 0,

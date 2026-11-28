@@ -922,19 +922,22 @@ private fun VisibleWebPreviewSection(
                             }
                         },
                         update = { container ->
-                            val webView = webViewPool.getOrPut(activeTab.tabId) {
+                            val currentTabId = activeTab.tabId
+                            val currentSlot = activeTab.browserSlot
+                            val webView = webViewPool.getOrPut(currentTabId) {
                                 createConfiguredWebView(
                                     context = context,
-                                    tabId = activeTab.tabId,
+                                    tabId = currentTabId,
                                     initialUrl = activeTab.url,
+                                    browserSlot = currentSlot,
                                     getAllocatedPhone = {
-                                        getLiveTabSession(activeTab.tabId)?.allocatedNumber?.let {
+                                        getLiveTabSession(currentTabId)?.allocatedNumber?.let {
                                             it.fullNumber.ifBlank { "+${it.noPlusNumber}" }
                                         }
                                     },
                                     getPassword = getLivePassword,
-                                    isIdentifyStage = { getLiveTabSession(activeTab.tabId)?.isIdentifyStage == true },
-                                    isIdentifySearchSubmitted = { getLiveTabSession(activeTab.tabId)?.isIdentifySearchSubmitted == true },
+                                    isIdentifyStage = { getLiveTabSession(currentTabId)?.isIdentifyStage == true },
+                                    isIdentifySearchSubmitted = { getLiveTabSession(currentTabId)?.isIdentifySearchSubmitted == true },
                                     onAccountCreated = onAccountCreated,
                                     onAccountFailed = onAccountFailed,
                                     onInvalidNumber = onInvalidNumber,

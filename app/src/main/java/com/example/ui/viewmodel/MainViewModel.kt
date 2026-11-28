@@ -8,6 +8,7 @@ import com.example.data.local.UserPrefs
 import com.example.data.model.RcHubResult
 import com.example.data.remote.RcHubRepository
 import com.example.ui.components.OtpNotificationHelper
+import com.example.ui.components.clearAllBrowserProfilesData
 import com.example.ui.state.AppDestination
 import com.example.ui.state.CreatedAccountRecord
 import com.example.ui.state.MainUiState
@@ -238,15 +239,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Clean up existing tabs and polling jobs before launching fresh batch
-        android.webkit.CookieManager.getInstance().removeAllCookies(null)
-        android.webkit.CookieManager.getInstance().flush()
-
         val oldIds = _uiState.value.webTabs.map { it.tabId }
         oldIds.forEach { id ->
             cancelPollingJobs(id)
             _webCommands.tryEmit(WebViewCommand.DestroyTab(id))
         }
         pollingJobs.keys.toList().forEach { cancelPollingJobs(it) }
+        clearAllBrowserProfilesData()
 
         val shouldCheckFirst = currentState.checkNumberBeforeCreate
         val startUrl = if (shouldCheckFirst) UserPrefs.TARGET_IDENTIFY_URL else UserPrefs.TARGET_FACEBOOK_URL
@@ -257,6 +256,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             WebTabSession(
                 tabId = id,
                 label = "#$index",
+                browserSlot = index,
                 url = startUrl,
                 pageTitle = startTitle,
                 isIdentifyStage = shouldCheckFirst
@@ -293,10 +293,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val shouldCheckFirst = currentState.checkNumberBeforeCreate
+        val usedSlots = current.map { it.browserSlot }.toSet()
+        val freeSlot = (1..5).firstOrNull { it !in usedSlots } ?: ((current.size % 5) + 1)
         val id = nextTabId++
         val newTab = WebTabSession(
             tabId = id,
-            label = "#${current.size + 1}",
+            label = "#$freeSlot",
+            browserSlot = freeSlot,
             url = if (shouldCheckFirst) UserPrefs.TARGET_IDENTIFY_URL else UserPrefs.TARGET_FACEBOOK_URL,
             pageTitle = if (shouldCheckFirst) "limited.facebook.com/login/identify/" else "limited.facebook.com/reg/",
             isIdentifyStage = shouldCheckFirst
@@ -369,6 +372,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendWebResetSession(tabId: Int) {
         cancelPollingJobs(tabId)
+        val shouldCheck = _uiState.value.checkNumberBeforeCreate
+        val targetUrl = if (shouldCheck) UserPrefs.TARGET_IDENTIFY_URL else UserPrefs.TARGET_FACEBOOK_URL
+        val targetTitle = if (shouldCheck) "limited.facebook.com/login/identify/" else "limited.facebook.com/reg/"
         updateTab(tabId) {
             it.copy(
                 accountOutcome = WebAccountOutcome.IN_PROGRESS,
@@ -376,21 +382,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 failureReason = null,
                 errorMessage = null,
                 statusMessage = null,
-                isIdentifyStage = true,
+                isIdentifyStage = shouldCheck,
                 isIdentifySearchSubmitted = false,
                 identifyRetries = 0,
-                url = UserPrefs.TARGET_IDENTIFY_URL,
-                pageTitle = "limited.facebook.com/login/identify/"
+                url = targetUrl,
+                pageTitle = targetTitle
             )
         }
         _webCommands.tryEmit(
             WebViewCommand.ClearTabAndLoadUrl(
                 tabId = tabId,
-                url = UserPrefs.TARGET_IDENTIFY_URL,
+                url = targetUrl,
                 clearGlobalCookies = _uiState.value.webTabs.size <= 1
             )
         )
-        showSnackbar("Cleared tab & reloaded login/identify")
+        showSnackbar("Cleared browser & reloaded")
     }
 
     fun onWebAccountCreated(tabId: Int, cUser: String, fullCookie: String) {
